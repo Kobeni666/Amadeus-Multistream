@@ -1,0 +1,210 @@
+#include "vertical-canvas-dock.hpp"
+
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QMessageBox>
+#include <QMetaObject>
+#include <QPushButton>
+#include <QStackedWidget>
+#include <QVBoxLayout>
+
+#include "config/config-manager.hpp"
+#include "ui/vertical-dialogs.hpp"
+#include "ui/vertical-preview.hpp"
+#include "ui/vertical-ui-common.hpp"
+#include "vertical/vertical-engine.hpp"
+#include "vertical/vertical-integration.hpp"
+#include "vertical/vertical-outputs.hpp"
+
+namespace amadeus {
+
+using ui::tx;
+
+VerticalCanvasDock::VerticalCanvasDock(QWidget *parent) : QWidget(parent)
+{
+	setObjectName(QStringLiteral("amadeusDock"));
+	setAttribute(Qt::WA_StyledBackground, true);
+	setStyleSheet(QString::fromUtf8(ui::kVerticalStyle));
+
+	auto *root = new QVBoxLayout(this);
+	root->setContentsMargins(8, 8, 8, 8);
+	root->setSpacing(8);
+
+	// ---- header
+	auto *head = new QHBoxLayout();
+	canvasBtn_ = new QPushButton(this);
+	canvasBtn_->setObjectName(QStringLiteral("primaryButton"));
+	canvasBtn_->setCheckable(true);
+	settingsBtn_ = new QPushButton(tx("Canvas.Settings"), this);
+	head->addWidget(canvasBtn_, 1);
+	head->addWidget(settingsBtn_);
+	root->addLayout(head);
+
+	// ---- preview (or explanation while it is not available)
+	stack_ = new QStackedWidget(this);
+	offLabel_ = new QLabel(this);
+	offLabel_->setObjectName(QStringLiteral("offLabel"));
+	offLabel_->setAlignment(Qt::AlignCenter);
+	offLabel_->setWordWrap(true);
+	preview_ = new VerticalPreview(this);
+	stack_->addWidget(offLabel_);
+	stack_->addWidget(preview_);
+	root->addWidget(stack_, 1);
+
+	// ---- outputs
+	auto *row = new QHBoxLayout();
+	recBtn_ = new QPushButton(this);
+	recBtn_->setCheckable(true);
+	recBtn_->setObjectName(QStringLiteral("primaryButton"));
+	replayBtn_ = new QPushButton(this);
+	replayBtn_->setCheckable(true);
+	replayBtn_->setObjectName(QStringLiteral("primaryButton"));
+	saveBtn_ = new QPushButton(tx("Canvas.SaveReplay"), this);
+	row->addWidget(recBtn_);
+	row->addWidget(replayBtn_);
+	row->addWidget(saveBtn_);
+	root->addLayout(row);
+
+	status_ = new QLabel(this);
+	status_->setObjectName(QStringLiteral("status"));
+	status_->setWordWrap(true);
+	root->addWidget(status_);
+
+	connect(canvasBtn_, &QPushButton::clicked, this, &VerticalCanvasDock::onToggleCanvas);
+	connect(settingsBtn_, &QPushButton::clicked, this, &VerticalCanvasDock::onSettings);
+	connect(recBtn_, &QPushButton::clicked, this, &VerticalCanvasDock::onToggleRecording);
+	connect(replayBtn_, &QPushButton::clicked, this, &VerticalCanvasDock::onToggleReplay);
+	connect(saveBtn_, &QPushButton::clicked, this, &VerticalCanvasDock::onSaveReplay);
+
+	listener_ = VerticalEngine::instance().addListener([this](EngineEvent ev) {
+		if (ev == EngineEvent::Running)
+			refresh();
+	});
+
+	// Output signals come from libobs threads: hop to the Qt thread.
+	VerticalOutputs::instance().setChangeCallback(
+		[this] { QMetaObject::invokeMethod(this, "refresh", Qt::QueuedConnection); });
+
+	// Reaps finished outputs and keeps the buttons honest even if a signal was missed.
+	timer_.setInterval(500);
+	connect(&timer_, &QTimer::timeout, this, &VerticalCanvasDock::refresh);
+	timer_.start();
+
+	refresh();
+}
+
+VerticalCanvasDock::~VerticalCanvasDock()
+{
+	timer_.stop();
+	VerticalOutputs::instance().setChangeCallback(nullptr);
+	VerticalEngine::instance().removeListener(listener_);
+}
+
+void VerticalCanvasDock::refresh()
+{
+	VerticalOutputs &outs = VerticalOutputs::instance();
+	outs.poll();
+	const VerticalOutputsStatus st = outs.status();
+	const bool running = VerticalEngine::instance().running();
+
+	canvasBtn_->setChecked(running);
+	canvasBtn_->setText(running ? tx("Canvas.Stop") : tx("Canvas.Start"));
+
+	if (!VerticalPreview::supported())
+		offLabel_->setText(tx("Canvas.NoPreview"));
+	else
+		offLabel_->setText(tx("Canvas.Off"));
+	stack_->setCurrentIndex(running && VerticalPreview::supported() ? 1 : 0);
+
+	const bool recOn = st.recording != RecState::Idle;
+	const bool repOn = st.replay != RecState::Idle;
+	recBtn_->setChecked(recOn);
+	recBtn_->setText(recOn ? tx("Canvas.StopRecording") : tx("Canvas.Record"));
+	recBtn_->setEnabled(running || recOn);
+	replayBtn_->setChecked(repOn);
+	replayBtn_->setText(repOn ? tx("Canvas.StopReplay") : tx("Canvas.Replay"));
+	replayBtn_->setEnabled(running || repOn);
+	saveBtn_->setEnabled(st.replay == RecState::Active);
+
+	QString text;
+	if (!st.message.empty())
+		text = QString::fromStdString(st.message);
+	else if (!st.lastReplayPath.empty())
+		text = tx("Canvas.LastReplay").arg(QString::fromStdString(st.lastReplayPath));
+	else if (!st.lastRecordingPath.empty())
+		text = tx("Canvas.LastRecording").arg(QString::fromStdString(st.lastRecordingPath));
+	else if (running) {
+		const VerticalEngine &e = VerticalEngine::instance();
+		text = tx("Canvas.Info").arg(e.width()).arg(e.height()).arg(e.fps(), 0, 'f', 0);
+	}
+	status_->setText(text);
+}
+
+void VerticalCanvasDock::warn(const QString &text)
+{
+	QMessageBox::warning(this, tx("Canvas.Title"), text);
+}
+
+void VerticalCanvasDock::onToggleCanvas()
+{
+	std::string err;
+	const bool want = !VerticalEngine::instance().running();
+	if (!vertical::setEnabled(want, err))
+		warn(QString::fromStdString(err));
+	refresh();
+}
+
+void VerticalCanvasDock::onToggleRecording()
+{
+	std::string err;
+	VerticalOutputs &o = VerticalOutputs::instance();
+	if (o.status().recording != RecState::Idle)
+		o.stopRecording();
+	else if (!o.startRecording(err))
+		warn(QString::fromStdString(err));
+	refresh();
+}
+
+void VerticalCanvasDock::onToggleReplay()
+{
+	std::string err;
+	VerticalOutputs &o = VerticalOutputs::instance();
+	if (o.status().replay != RecState::Idle)
+		o.stopReplay();
+	else if (!o.startReplay(err))
+		warn(QString::fromStdString(err));
+	refresh();
+}
+
+void VerticalCanvasDock::onSaveReplay()
+{
+	std::string err;
+	if (!VerticalOutputs::instance().saveReplay(err))
+		warn(QString::fromStdString(err));
+	refresh();
+}
+
+void VerticalCanvasDock::onSettings()
+{
+	const Settings s = ConfigManager::instance().snapshot();
+	const Profile *p = s.activeProfile();
+	if (!p)
+		return;
+	CanvasSettingsDialog dlg(p->vertical, this);
+	if (dlg.exec() != QDialog::Accepted)
+		return;
+
+	std::string err;
+	const VerticalCanvas next = dlg.result();
+	if (!vertical::applySettings(next, err)) {
+		warn(QString::fromStdString(err));
+		// Outputs/canvas settings that do not need a restart should still be kept.
+		VerticalCanvas keep = p->vertical;
+		keep.output = next.output;
+		std::string ignore;
+		vertical::applySettings(keep, ignore);
+	}
+	refresh();
+}
+
+} // namespace amadeus
