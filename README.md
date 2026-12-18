@@ -1,7 +1,6 @@
 # amadeus
 
-Plugin nativo para OBS Studio 30+ (C++20, Qt6, CMake) que busca replicar la suite de
-Aitum Stream Suite: **Multistream + Vertical Canvas** en un solo `.dll` / `.so`.
+Plugin nativo para OBS Studio 30+ (C++20, Qt6, CMake) que busca rcrear: **Multistream + Vertical Canvas** en un solo `.dll` / `.so`.
 
 Estado actual: base del proyecto + **motor de Multistream** + **motor de Lienzo Vertical**
 (canvas 9:16 propio, vista previa por GPU, escenas/fuentes verticales, Linked Scenes,
