@@ -1,3 +1,8 @@
+### ☕ Apoya a Amadeus
+Amadeus es un proyecto gratuito para OBS Studio. Si te facilita la vida en tus streams y quieres apoyar su desarrollo y futuros proyectos, puedes invitarme a un café en 
+[Ko-fi](https://ko-fi.com/amadeusgit). 
+¡Muchas gracias!
+
 # amadeus
 
 Plugin nativo para OBS Studio 30+ (C++20, Qt6, CMake) que busca rcrear: **Multistream + Vertical Canvas** en un solo `.dll` / `.so`.
