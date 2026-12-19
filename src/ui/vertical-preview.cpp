@@ -108,7 +108,7 @@ VerticalPreview::VerticalPreview(QWidget *parent) : QWidget(parent)
 
 	listener_ = VerticalEngine::instance().addListener([this](EngineEvent ev) {
 		if (ev == EngineEvent::Items || ev == EngineEvent::Selection || ev == EngineEvent::ActiveScene ||
-		    ev == EngineEvent::Running)
+		    ev == EngineEvent::Running || ev == EngineEvent::Program)
 			refreshOverlay();
 	});
 }
@@ -231,7 +231,10 @@ void VerticalPreview::draw(uint32_t cx, uint32_t cy)
 	if (solid && color)
 		fillRect(solid, color, 0, 0, static_cast<float>(W), static_cast<float>(H), 0, 0, 0, 1);
 
-	eng.render();
+	if (previewScene_.load())
+		eng.renderPreview();
+	else
+		eng.render();
 
 	Overlay ov;
 	{
@@ -330,6 +333,8 @@ void VerticalPreview::updateCursor(float cx, float cy, bool alt)
 
 void VerticalPreview::mousePressEvent(QMouseEvent *e)
 {
+	if (!interactive_)
+		return;
 	setFocus();
 	float cx, cy;
 	if (e->button() != Qt::LeftButton || !toCanvas(e->position(), cx, cy))
@@ -384,6 +389,8 @@ void VerticalPreview::mousePressEvent(QMouseEvent *e)
 
 void VerticalPreview::mouseMoveEvent(QMouseEvent *e)
 {
+	if (!interactive_)
+		return;
 	float cx, cy;
 	if (!toCanvas(e->position(), cx, cy))
 		return;
@@ -416,6 +423,10 @@ void VerticalPreview::mouseReleaseEvent(QMouseEvent *e)
 
 void VerticalPreview::keyPressEvent(QKeyEvent *e)
 {
+	if (!interactive_) {
+		QWidget::keyPressEvent(e);
+		return;
+	}
 	VerticalEngine &eng = VerticalEngine::instance();
 	const int sel = eng.selected();
 	if (sel < 0) {

@@ -266,6 +266,45 @@ VerticalOutputSettings outputFromData(obs_data_t *d)
 	return o;
 }
 
+DataPtr toData(const TransitionSettings &t)
+{
+	DataPtr d(obs_data_create());
+	obs_data_set_string(d.get(), "type", t.type.c_str());
+	obs_data_set_int(d.get(), "duration_ms", t.durationMs);
+	return d;
+}
+
+TransitionSettings transitionFromData(obs_data_t *d)
+{
+	const TransitionSettings def;
+	obs_data_set_default_string(d, "type", def.type.c_str());
+	obs_data_set_default_int(d, "duration_ms", def.durationMs);
+	TransitionSettings t;
+	t.type = getString(d, "type");
+	t.durationMs = getInt(d, "duration_ms");
+	return t;
+}
+
+DataPtr toData(const ChatSlot &c)
+{
+	DataPtr d(obs_data_create());
+	obs_data_set_string(d.get(), "id", c.id.c_str());
+	obs_data_set_string(d.get(), "platform", c.platform.c_str());
+	obs_data_set_string(d.get(), "channel", c.channel.c_str());
+	obs_data_set_string(d.get(), "url", c.url.c_str());
+	return d;
+}
+
+ChatSlot chatFromData(obs_data_t *d)
+{
+	ChatSlot c;
+	c.id = getString(d, "id");
+	c.platform = getString(d, "platform");
+	c.channel = getString(d, "channel");
+	c.url = getString(d, "url");
+	return c;
+}
+
 DataPtr toData(const VerticalCanvas &v)
 {
 	DataPtr d(obs_data_create());
@@ -273,6 +312,9 @@ DataPtr toData(const VerticalCanvas &v)
 	obs_data_set_int(d.get(), "width", v.width);
 	obs_data_set_int(d.get(), "height", v.height);
 	obs_data_set_int(d.get(), "fps", v.fps);
+	obs_data_set_bool(d.get(), "studio_mode", v.studioMode);
+	DataPtr trans = toData(v.transition);
+	obs_data_set_obj(d.get(), "transition", trans.get());
 	DataPtr out = toData(v.output);
 	obs_data_set_obj(d.get(), "output", out.get());
 	return d;
@@ -289,6 +331,10 @@ VerticalCanvas verticalFromData(obs_data_t *d)
 	v.width = getInt(d, "width");
 	v.height = getInt(d, "height");
 	v.fps = getInt(d, "fps");
+	v.studioMode = obs_data_get_bool(d, "studio_mode");
+	DataPtr trans(obs_data_get_obj(d, "transition"));
+	if (trans)
+		v.transition = transitionFromData(trans.get());
 	DataPtr out(obs_data_get_obj(d, "output"));
 	if (out)
 		v.output = outputFromData(out.get());
@@ -306,6 +352,8 @@ DataPtr toData(const Profile &p)
 
 	DataPtr vertical = toData(p.vertical);
 	obs_data_set_obj(d.get(), "vertical", vertical.get());
+	DataPtr mainTrans = toData(p.mainTransition);
+	obs_data_set_obj(d.get(), "main_transition", mainTrans.get());
 
 	ArrayPtr targets = toArray(p.targets, [](const StreamTarget &t) { return toData(t); });
 	obs_data_set_array(d.get(), "targets", targets.get());
@@ -322,6 +370,9 @@ Profile profileFromData(obs_data_t *d)
 	DataPtr vertical(obs_data_get_obj(d, "vertical"));
 	if (vertical)
 		p.vertical = verticalFromData(vertical.get());
+	DataPtr mainTrans(obs_data_get_obj(d, "main_transition"));
+	if (mainTrans)
+		p.mainTransition = transitionFromData(mainTrans.get());
 
 	p.targets = fromArray<StreamTarget>(d, "targets", targetFromData);
 	return p;
@@ -334,6 +385,15 @@ DataPtr toData(const Settings &s)
 	obs_data_set_string(d.get(), "active_profile", s.activeProfileId.c_str());
 	ArrayPtr profiles = toArray(s.profiles, [](const Profile &p) { return toData(p); });
 	obs_data_set_array(d.get(), "profiles", profiles.get());
+	ArrayPtr seeded(obs_data_array_create());
+	for (const auto &id : s.seededDocks) {
+		DataPtr e(obs_data_create());
+		obs_data_set_string(e.get(), "id", id.c_str());
+		obs_data_array_push_back(seeded.get(), e.get());
+	}
+	obs_data_set_array(d.get(), "seeded_docks", seeded.get());
+	ArrayPtr chats = toArray(s.chats, [](const ChatSlot &c) { return toData(c); });
+	obs_data_set_array(d.get(), "chats", chats.get());
 	return d;
 }
 
@@ -351,6 +411,10 @@ LoadStatus loadSettings(const std::string &path, Settings &out)
 		s.version = kConfigVersion;
 	s.activeProfileId = getString(root.get(), "active_profile");
 	s.profiles = fromArray<Profile>(root.get(), "profiles", profileFromData);
+	for (auto &id : fromArray<std::string>(root.get(), "seeded_docks", [](obs_data_t *e) { return getString(e, "id"); }))
+		if (!id.empty())
+			s.seededDocks.push_back(std::move(id));
+	s.chats = fromArray<ChatSlot>(root.get(), "chats", chatFromData);
 
 	out = std::move(s);
 	return LoadStatus::Loaded;

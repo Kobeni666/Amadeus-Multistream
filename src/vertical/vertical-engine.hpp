@@ -23,6 +23,7 @@ enum class EngineEvent {
 	ActiveScene, // the scene shown in the canvas changed
 	Items,       // items of any scene changed (add/remove/order/transform/visibility)
 	Selection,   // selected item changed
+	Program,     // program scene / studio mode / transition settings changed
 };
 
 struct ItemInfo {
@@ -56,9 +57,12 @@ public:
 	uint32_t width() const { return width_; }
 	uint32_t height() const { return height_; }
 
-	// Renders the vertical scene into the current graphics target (graphics thread, from a
-	// display draw callback). Safe against the canvas being stopped concurrently.
+	// Renders the PROGRAM output (what the outputs see, transition included) into the current
+	// graphics target (graphics thread, from a display draw callback). Safe against the canvas
+	// being stopped concurrently.
 	void render() const;
+	// Renders the PREVIEW (edit) scene directly: used by the Studio-mode preview pane.
+	void renderPreview() const;
 	double fps() const { return fps_; }
 
 	// Set once: tells whether an output (record/replay/multistream) still uses the canvas.
@@ -71,8 +75,22 @@ public:
 	bool removeScene(const std::string &id);
 	bool renameScene(const std::string &id, const std::string &name);
 	bool setLinkedScenes(const std::string &id, const std::vector<std::string> &mainScenes);
+	// The "active" scene is the PREVIEW / edit scene (what the Sources dock edits). Without
+	// Studio mode it is also the program: changing it goes live with the configured transition.
 	bool setActiveScene(const std::string &id);
 	std::string activeSceneId() const;
+
+	// ---- Preview -> Program ---------------------------------------------------------------------
+	std::string programSceneId() const { return programId_; }
+	bool studioMode() const { return studio_; }
+	void setStudioMode(bool on); // leaving Studio mode: preview follows program (as in OBS)
+	const TransitionSettings &transitionSettings() const { return transition_; }
+	void setTransitionSettings(const TransitionSettings &t);
+	// Studio mode: sends the preview scene to program. type = "" -> configured transition,
+	// otherwise "cut" | "fade" | "fade_black" (duration from the settings, 300 ms if they say cut).
+	// Returns false if there is nothing to do (same scene / canvas stopped). Never blocks:
+	// libobs runs the animation on the graphics thread.
+	bool transitionToProgram(const std::string &type = std::string());
 
 	// Linked Scenes: the main program scene changed. Switches to the first vertical scene
 	// linked to it (no change if there is none). Returns true if the active scene changed.
@@ -116,7 +134,12 @@ private:
 	void attachLive(RtScene &sc, RtItem &it, obs_source_t *source) const;
 	void dropLive(RtItem &it) const;
 	void applyOrder(RtScene &sc) const;
-	void showActive();
+	void showProgram();
+	void switchProgram(const std::string &id, const TransitionSettings &t);
+	obs_source_t *transitionFor(const std::string &kind);
+	void useTransition(obs_source_t *t);
+	void releaseTransitions();
+	void syncPreviewSource();
 	void notifyListeners(EngineEvent ev);
 	void connectSignals();
 	void disconnectSignals();
@@ -131,7 +154,13 @@ private:
 	std::function<bool()> busy_;
 
 	std::vector<std::unique_ptr<RtScene>> scenes_;
-	std::string activeId_;
+	std::string activeId_;  // preview / edit scene
+	std::string programId_; // scene sent to the outputs
+	bool studio_ = false;
+	TransitionSettings transition_;
+	obs_source_t *transitions_[3] = {nullptr, nullptr, nullptr}; // cut, fade, fade_black (private)
+	obs_source_t *currentTransition_ = nullptr;                   // the one set as the view source
+	obs_source_t *previewSource_ = nullptr; // borrowed; guarded by renderMutex_
 	int selected_ = -1;
 	bool signalsConnected_ = false;
 

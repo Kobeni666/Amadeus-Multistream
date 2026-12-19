@@ -83,12 +83,29 @@ struct VerticalOutputSettings {
 	int replaySeconds = 30; // Replay Buffer length
 };
 
+// Scene transition used when a preview scene goes to program.
+struct TransitionSettings {
+	std::string type = "fade"; // cut | fade | fade_black
+	int durationMs = 300;      // ignored by "cut"
+};
+
 struct VerticalCanvas {
 	bool enabled = false; // canvas (obs_view_t + video pipeline) is running; no GPU use when false
 	int width = 1080;
 	int height = 1920;
 	int fps = 60; // 0 = same as the main canvas; never above the main canvas rate
+	bool studioMode = false; // true: edit in Preview, send to Program with a transition
+	TransitionSettings transition;
 	VerticalOutputSettings output;
+};
+
+// One chat dock. Slots are fixed (slot1..slot4) so their dock ids never change and OBS keeps
+// their position; the platform / channel assigned to a slot can be swapped freely.
+struct ChatSlot {
+	std::string id;       // "slot1".."slot4"
+	std::string platform; // twitch | kick | youtube | tiktok | custom
+	std::string channel;  // twitch/kick: channel name, youtube: video id
+	std::string url;      // full URL; wins over `channel` (always used by tiktok / custom)
 };
 
 struct Profile {
@@ -96,6 +113,7 @@ struct Profile {
 	std::string name;
 	std::string obsProfile; // linked OBS profile name (empty = not linked yet)
 	VerticalCanvas vertical;
+	TransitionSettings mainTransition; // Studio Mode transition of the main canvas
 	std::vector<StreamTarget> targets;
 };
 
@@ -103,6 +121,8 @@ struct Settings {
 	int version = kConfigVersion;
 	std::string activeProfileId;
 	std::vector<Profile> profiles;
+	std::vector<std::string> seededDocks; // dock ids whose first-run default was already applied
+	std::vector<ChatSlot> chats;    // global (not per OBS profile)
 
 	Profile *activeProfile()
 	{

@@ -122,11 +122,13 @@ bool VerticalEngine::start(const VerticalCanvas &cfg, std::string &error)
 	height_ = h;
 	fps_ = ovi.fps_den ? static_cast<double>(ovi.fps_num) / ovi.fps_den : 60.0;
 	cfg_ = cfg;
+	studio_ = cfg.studioMode;
+	transition_ = cfg.transition;
 	video_.store(vid);
 	running_.store(true);
 
 	connectSignals();
-	showActive();
+	showProgram();
 	obs_log(LOG_INFO, "vertical canvas started (%ux%u @ %.2f fps)", w, h, fps_);
 	notifyListeners(EngineEvent::Running);
 	return true;
@@ -153,6 +155,7 @@ bool VerticalEngine::stop(bool force)
 		view_ = nullptr;
 	}
 	obs_view_set_source(v, 0, nullptr);
+	releaseTransitions(); // the view no longer references them
 	obs_view_remove(v);
 	obs_view_destroy(v);
 
@@ -165,6 +168,8 @@ bool VerticalEngine::reconfigure(const VerticalCanvas &cfg, std::string &error)
 {
 	if (!running_) {
 		cfg_ = cfg;
+		studio_ = cfg.studioMode;
+		transition_ = cfg.transition;
 		return true;
 	}
 	if (cfg.width == static_cast<int>(width_) && cfg.height == static_cast<int>(height_) && cfg.fps == cfg_.fps)
@@ -181,6 +186,13 @@ void VerticalEngine::render() const
 	std::lock_guard lock(renderMutex_);
 	if (view_)
 		obs_view_render(view_);
+}
+
+void VerticalEngine::renderPreview() const
+{
+	std::lock_guard lock(renderMutex_);
+	if (view_ && previewSource_)
+		obs_source_video_render(previewSource_);
 }
 
 // ---- scenes -----------------------------------------------------------------------------
@@ -233,8 +245,13 @@ bool VerticalEngine::removeScene(const std::string &id)
 		return false;
 
 	const bool wasActive = activeId_ == id;
-	if (wasActive && running_ && view_)
-		obs_view_set_source(view_, 0, nullptr);
+	const bool wasProgram = programId_ == id;
+	if (wasActive) {
+		std::lock_guard lock(renderMutex_);
+		previewSource_ = nullptr; // render thread must not touch the scene being deleted
+	}
+	if (wasProgram && running_ && currentTransition_)
+		obs_transition_clear(currentTransition_); // drop the transition's reference to the scene
 
 	for (auto &item : (*it)->items)
 		dropLive(item);
@@ -242,12 +259,19 @@ bool VerticalEngine::removeScene(const std::string &id)
 	scenes_.erase(it);
 
 	notifyListeners(EngineEvent::Scenes);
+	const std::string fallback = scenes_.empty() ? std::string() : scenes_.front()->id;
 	if (wasActive) {
-		activeId_.clear();
+		activeId_ = fallback;
 		selected_ = -1;
-		setActiveScene(scenes_.empty() ? std::string() : scenes_.front()->id);
-		if (scenes_.empty())
-			notifyListeners(EngineEvent::ActiveScene);
+		syncPreviewSource();
+		notifyListeners(EngineEvent::ActiveScene);
+		notifyListeners(EngineEvent::Selection);
+	}
+	if (wasProgram) {
+		TransitionSettings cut;
+		cut.type = "cut";
+		cut.durationMs = 0;
+		switchProgram(studio_ ? fallback : activeId_, cut);
 	}
 	return true;
 }
@@ -275,21 +299,125 @@ bool VerticalEngine::setLinkedScenes(const std::string &id, const std::vector<st
 	return true;
 }
 
-std::string VerticalEngine::activeSceneId() const
+void VerticalEngine::syncPreviewSource()
 {
-	return activeId_;
+	RtScene *sc = find(activeId_);
+	std::lock_guard lock(renderMutex_);
+	previewSource_ = sc ? obs_scene_get_source(sc->scene) : nullptr;
 }
 
-void VerticalEngine::showActive()
+static int kindIndex(const std::string &type, int durationMs)
+{
+	if (durationMs <= 0)
+		return 0;
+	if (type == "fade")
+		return 1;
+	if (type == "fade_black")
+		return 2;
+	return 0;
+}
+
+obs_source_t *VerticalEngine::transitionFor(const std::string &kind)
+{
+	const int i = kind == "fade" ? 1 : kind == "fade_black" ? 2 : 0;
+	if (!transitions_[i]) {
+		static const char *const kIds[3] = {"cut_transition", "fade_transition", "fade_to_color_transition"};
+		static const char *const kNames[3] = {"amadeus vertical cut", "amadeus vertical fade",
+						      "amadeus vertical fade to black"};
+		ObsDataPtr settings(obs_data_create());
+		if (i == 2)
+			obs_data_set_int(settings.get(), "color", 0xFF000000); // opaque black (ABGR)
+		obs_source_t *t = obs_source_create_private(kIds[i], kNames[i], settings.get());
+		if (!t) {
+			obs_log(LOG_WARNING, "could not create the '%s' transition", kIds[i]);
+			return nullptr;
+		}
+		obs_transition_set_size(t, width_, height_);
+		obs_transition_set_alignment(t, OBS_ALIGN_CENTER);
+		obs_transition_set_scale_type(t, OBS_TRANSITION_SCALE_ASPECT);
+		transitions_[i] = t;
+	}
+	return transitions_[i];
+}
+
+// Same hand-over OBS does when the current transition type changes: the new transition takes
+// over the active scene of the old one without a visual glitch.
+void VerticalEngine::useTransition(obs_source_t *t)
+{
+	if (!t || t == currentTransition_ || !view_)
+		return;
+	if (currentTransition_) {
+		obs_transition_swap_begin(t, currentTransition_);
+		obs_view_set_source(view_, 0, t);
+		obs_transition_swap_end(t, currentTransition_);
+	} else {
+		obs_view_set_source(view_, 0, t);
+	}
+	currentTransition_ = t;
+}
+
+void VerticalEngine::releaseTransitions()
+{
+	for (auto &t : transitions_) {
+		if (t)
+			obs_source_release(t);
+		t = nullptr;
+	}
+	currentTransition_ = nullptr;
+}
+
+// Puts `id` on program using `t`. Never blocks: obs_transition_start() animates on the graphics thread.
+void VerticalEngine::switchProgram(const std::string &id, const TransitionSettings &t)
+{
+	programId_ = id;
+	if (running_ && view_) {
+		int kind = kindIndex(t.type, t.durationMs);
+		if (currentTransition_) { // nothing on air yet: the first scene simply appears (cut)
+			obs_source_t *on = obs_transition_get_active_source(currentTransition_);
+			if (!on)
+				kind = 0;
+			obs_source_release(on);
+		}
+		obs_source_t *tr = transitionFor(kind == 1 ? "fade" : kind == 2 ? "fade_black" : "cut");
+		RtScene *sc = find(id);
+		if (tr) {
+			useTransition(tr);
+			if (!sc) {
+				obs_transition_clear(tr);
+			} else {
+				obs_source_t *dest = obs_scene_get_source(sc->scene);
+				obs_source_t *active = obs_transition_get_active_source(tr);
+				const bool hasActive = active != nullptr;
+				obs_source_release(active);
+				if (kind == 0 || !hasActive)
+					obs_transition_set(tr, dest);
+				else
+					obs_transition_start(tr, OBS_TRANSITION_MODE_AUTO, static_cast<uint32_t>(t.durationMs), dest);
+			}
+		}
+	}
+	notifyListeners(EngineEvent::Program);
+}
+
+void VerticalEngine::showProgram()
 {
 	if (!running_ || !view_)
 		return;
-	if (activeId_.empty()) {
-		if (!scenes_.empty())
-			activeId_ = scenes_.front()->id;
-	}
-	RtScene *s = find(activeId_);
-	obs_view_set_source(view_, 0, s ? obs_scene_get_source(s->scene) : nullptr);
+	if (activeId_.empty() && !scenes_.empty())
+		activeId_ = scenes_.front()->id;
+	if (!studio_ || !find(programId_))
+		programId_ = activeId_;
+	syncPreviewSource();
+
+	obs_source_t *cut = transitionFor("cut");
+	if (!cut)
+		return;
+	useTransition(cut);
+	RtScene *sc = find(programId_);
+	if (sc)
+		obs_transition_set(cut, obs_scene_get_source(sc->scene));
+	else
+		obs_transition_clear(cut);
 }
 
 bool VerticalEngine::setActiveScene(const std::string &id)
@@ -301,10 +429,53 @@ bool VerticalEngine::setActiveScene(const std::string &id)
 		return true;
 	activeId_ = id;
 	selected_ = -1;
-	showActive();
+	syncPreviewSource();
+	if (!studio_)
+		switchProgram(id, transition_); // without Studio mode every scene change goes live
 	notifyListeners(EngineEvent::ActiveScene);
 	notifyListeners(EngineEvent::Selection);
 	return true;
+}
+
+void VerticalEngine::setStudioMode(bool on)
+{
+	if (studio_ == on)
+		return;
+	studio_ = on;
+	if (!on && programId_ != activeId_ && find(programId_)) {
+		// Leaving Studio mode: the preview scene disappears, program stays (as in OBS).
+		activeId_ = programId_;
+		selected_ = -1;
+		syncPreviewSource();
+		notifyListeners(EngineEvent::ActiveScene);
+		notifyListeners(EngineEvent::Selection);
+	}
+	notifyListeners(EngineEvent::Program);
+}
+
+void VerticalEngine::setTransitionSettings(const TransitionSettings &t)
+{
+	transition_ = t;
+	notifyListeners(EngineEvent::Program);
+}
+
+bool VerticalEngine::transitionToProgram(const std::string &type)
+{
+	if (!studio_ || activeId_.empty() || activeId_ == programId_)
+		return false;
+	TransitionSettings t = transition_;
+	if (!type.empty()) {
+		t.type = type;
+		if (type != "cut" && t.durationMs <= 0)
+			t.durationMs = 300;
+	}
+	switchProgram(activeId_, t);
+	return true;
+}
+
+std::string VerticalEngine::activeSceneId() const
+{
+	return activeId_;
 }
 
 bool VerticalEngine::onMainSceneChanged(const std::string &mainSceneName)
@@ -314,9 +485,12 @@ bool VerticalEngine::onMainSceneChanged(const std::string &mainSceneName)
 	for (const auto &s : scenes_) {
 		if (std::find(s->linked.begin(), s->linked.end(), mainSceneName) == s->linked.end())
 			continue;
-		if (s->id == activeId_)
+		if (s->id == programId_)
 			return false;
-		return setActiveScene(s->id);
+		if (!studio_)
+			return setActiveScene(s->id);
+		switchProgram(s->id, transition_); // Studio mode: linking drives program, not the scene being edited
+		return true;
 	}
 	return false;
 }
@@ -536,8 +710,12 @@ void VerticalEngine::select(int index)
 
 void VerticalEngine::clear()
 {
-	if (running_ && view_)
-		obs_view_set_source(view_, 0, nullptr);
+	{
+		std::lock_guard lock(renderMutex_);
+		previewSource_ = nullptr;
+	}
+	if (running_ && currentTransition_)
+		obs_transition_clear(currentTransition_); // release the transition's scene reference
 	for (auto &s : scenes_) {
 		for (auto &it : s->items)
 			dropLive(it);
@@ -545,11 +723,13 @@ void VerticalEngine::clear()
 	}
 	scenes_.clear();
 	activeId_.clear();
+	programId_.clear();
 	selected_ = -1;
 	notifyListeners(EngineEvent::Scenes);
 	notifyListeners(EngineEvent::ActiveScene);
 	notifyListeners(EngineEvent::Items);
 	notifyListeners(EngineEvent::Selection);
+	notifyListeners(EngineEvent::Program);
 }
 
 void VerticalEngine::saveTo(obs_data_t *data) const
@@ -598,7 +778,8 @@ void VerticalEngine::loadFrom(obs_data_t *data)
 	}
 
 	activeId_ = find(active) ? active : (scenes_.empty() ? std::string() : scenes_.front()->id);
-	showActive();
+	programId_ = activeId_;
+	showProgram();
 	notifyListeners(EngineEvent::Scenes);
 	notifyListeners(EngineEvent::ActiveScene);
 	notifyListeners(EngineEvent::Items);

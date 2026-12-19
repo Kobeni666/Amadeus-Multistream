@@ -75,6 +75,8 @@ void applyProfile()
 	}
 	if (!err.empty())
 		obs_log(LOG_WARNING, "vertical canvas: %s", err.c_str());
+	eng.setTransitionSettings(cfg.transition);
+	eng.setStudioMode(cfg.studioMode);
 	applyLinkedToProgram();
 }
 
@@ -145,6 +147,22 @@ bool applySettings(const VerticalCanvas &cfg, std::string &error)
 		return false;
 	persist(next);
 	return true;
+}
+
+void setStudioMode(bool on)
+{
+	VerticalEngine::instance().setStudioMode(on);
+	VerticalCanvas cfg = activeCanvas();
+	cfg.studioMode = on;
+	persist(cfg);
+}
+
+void setTransition(const TransitionSettings &t)
+{
+	VerticalEngine::instance().setTransitionSettings(t);
+	VerticalCanvas cfg = activeCanvas();
+	cfg.transition = t;
+	persist(cfg);
 }
 
 void onFrontendEvent(enum obs_frontend_event event)

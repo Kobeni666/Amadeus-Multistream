@@ -80,6 +80,14 @@ target_sources(
     src/ui/vertical-scenes-dock.cpp
     src/ui/vertical-sources-dock.hpp
     src/ui/vertical-sources-dock.cpp
+    src/ui/dock-manager.hpp
+    src/ui/dock-manager.cpp
+    src/ui/transitions-dock.hpp
+    src/ui/transitions-dock.cpp
+    src/ui/chat-url.hpp
+    src/ui/chat-dock.hpp
+    src/ui/chat-dock.cpp
+    src/third_party/obs-browser/browser-panel.hpp
 )
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})

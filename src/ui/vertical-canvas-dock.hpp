@@ -34,7 +34,13 @@ private slots:
 private:
 	void warn(const QString &text);
 
-	VerticalPreview *preview_ = nullptr;
+	void layoutPreviews();
+
+	VerticalPreview *preview_ = nullptr;   // edit (studio) or live (normal)
+	VerticalPreview *programPreview_ = nullptr; // program, studio mode only
+	QWidget *previews_ = nullptr;
+	QLabel *editLabel_ = nullptr;
+	QLabel *programLabel_ = nullptr;
 	QStackedWidget *stack_ = nullptr;
 	QLabel *offLabel_ = nullptr;
 	QLabel *status_ = nullptr;

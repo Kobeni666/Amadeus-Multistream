@@ -31,6 +31,11 @@ public:
 	// False when the platform cannot host an obs_display (Wayland).
 	static bool supported();
 
+	// Studio mode: one preview shows the scene being edited, the other the live program.
+	// A non-interactive preview ignores mouse/keyboard (program side).
+	void setRenderPreviewScene(bool on) { previewScene_.store(on); }
+	void setInteractive(bool on) { interactive_ = on; }
+
 public slots:
 	void refreshOverlay(); // selection / geometry changed
 
@@ -65,6 +70,8 @@ private:
 	obs_display_t *display_ = nullptr;
 	uint64_t listener_ = 0;
 	std::atomic<float> dpr_{1.0f};
+	std::atomic<bool> previewScene_{false};
+	bool interactive_ = true;
 
 	mutable std::mutex overlayMutex_;
 	Overlay overlay_;

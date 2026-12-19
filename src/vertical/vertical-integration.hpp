@@ -24,6 +24,10 @@ bool setEnabled(bool enabled, std::string &error);
 // size/fps changed; refused while an output is running).
 bool applySettings(const VerticalCanvas &cfg, std::string &error);
 
+// Studio mode (Edit/Program) and default transition of the vertical canvas; persisted in the profile.
+void setStudioMode(bool on);
+void setTransition(const TransitionSettings &t);
+
 // Switches to the vertical scene linked to the current main program scene (if any).
 void applyLinkedToProgram();
 

@@ -78,11 +78,46 @@ void ConfigManager::normalizeLocked()
 		settings_.profiles.push_back(std::move(p));
 	}
 
+	// Chat slots: exactly slot1..slot4, in that order (their dock ids must never change).
+	{
+		static const char *const kDefaultPlatforms[4] = {"twitch", "kick", "youtube", "tiktok"};
+		std::vector<ChatSlot> slots(4);
+		for (size_t i = 0; i < 4; ++i) {
+			slots[i].id = "slot" + std::to_string(i + 1);
+			slots[i].platform = kDefaultPlatforms[i];
+		}
+		for (const auto &c : settings_.chats)
+			for (auto &slot : slots)
+				if (slot.id == c.id) {
+					slot = c;
+					break;
+				}
+		for (auto &slot : slots) {
+			const bool known = slot.platform == "twitch" || slot.platform == "kick" ||
+					   slot.platform == "youtube" || slot.platform == "tiktok" ||
+					   slot.platform == "custom";
+			if (!known)
+				slot.platform = "custom";
+			// Only http(s) pages may be loaded in a chat panel.
+			if (!slot.url.empty() && slot.url.rfind("https://", 0) != 0 && slot.url.rfind("http://", 0) != 0)
+				slot.url.clear();
+		}
+		settings_.chats = std::move(slots);
+	}
+
+	auto normalizeTransition = [](TransitionSettings &t) {
+		if (t.type != "cut" && t.type != "fade" && t.type != "fade_black")
+			t.type = "fade";
+		t.durationMs = std::clamp(t.durationMs, 0, 10000);
+	};
+
 	for (auto &p : settings_.profiles) {
 		if (p.id.empty())
 			p.id = newId();
 		if (p.name.empty())
 			p.name = "Default";
+		normalizeTransition(p.vertical.transition);
+		normalizeTransition(p.mainTransition);
 
 		p.vertical.width = std::clamp(p.vertical.width, kMinCanvasSize, kMaxCanvasSize);
 		p.vertical.height = std::clamp(p.vertical.height, kMinCanvasSize, kMaxCanvasSize);

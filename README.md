@@ -1,11 +1,7 @@
-### ☕ Apoya a Amadeus
-Amadeus es un proyecto gratuito para OBS Studio. Si te facilita la vida en tus streams y quieres apoyar su desarrollo y futuros proyectos, puedes invitarme a un café en 
-[Ko-fi](https://ko-fi.com/amadeusgit). 
-¡Muchas gracias!
-
 # amadeus
 
-Plugin nativo para OBS Studio 30+ (C++20, Qt6, CMake) que busca rcrear: **Multistream + Vertical Canvas** en un solo `.dll` / `.so`.
+Plugin nativo para OBS Studio 30+ (C++20, Qt6, CMake) que busca replicar la suite de
+Aitum Stream Suite: **Multistream + Vertical Canvas** en un solo `.dll` / `.so`.
 
 Estado actual: base del proyecto + **motor de Multistream** + **motor de Lienzo Vertical**
 (canvas 9:16 propio, vista previa por GPU, escenas/fuentes verticales, Linked Scenes,
@@ -187,3 +183,36 @@ cmake --build --preset windows-x64 --config RelWithDebInfo
 - `buildspec.json`: nombre, versión y autor de amadeus. Edita `website` y `email`.
 
 Licencia: GPL-2.0-or-later (como libobs).
+
+## Docks, transiciones y chat
+
+### Persistencia de docks (corrección)
+Todos los docks se registran en `obs_module_load()` con ids fijos en minúsculas (`amadeus-multistream`,
+`amadeus-vertical-canvas`, `amadeus-vertical-scenes`, `amadeus-vertical-sources`, `amadeus-transitions`,
+`amadeus-chat-slot1..4`) que coinciden con el `objectName` del `QDockWidget`. OBS restaura el layout
+(`restoreState`) una sola vez tras cargar los módulos y antes de `FINISHED_LOADING`; los docks creados
+después nunca se restauran y se guardan ocultos al salir. El plugin ya no oculta ni elimina docks en
+`OBS_FRONTEND_EVENT_EXIT` ni en `obs_module_unload`. En `FINISHED_LOADING` solo aplica valores por defecto
+una vez por dock (`seeded_docks` en `config.json`) y nunca sobre un dock que OBS ya restauró.
+El log de OBS muestra `dock registered`, `dock state (...)` y las decisiones de seeding.
+
+### Transiciones Preview → Program (dock «Amadeus Transiciones»)
+- Lienzo principal: envoltorio del Modo Studio de OBS (tipo, duración, botón de transición y atajos
+  Corte / Fundido / Fundido→Negro; la transición del usuario se restaura al terminar).
+- Lienzo vertical 9:16: Modo Studio propio (se edita una escena mientras otra está en vivo); el dock
+  Canvas muestra «Edición | En vivo». Las transiciones las anima libobs en el hilo gráfico, sin bloquear Qt.
+- Linked Scenes cambia la escena en vivo, no la que se edita.
+
+### Multi-Chat (4 docks)
+Twitch (izquierda), Kick (derecha), YouTube y TikTok (flotantes por defecto, ocultos hasta que los actives).
+Cada dock: plataforma, canal/URL, botones Izquierda / Derecha / Flotante, Recargar y Abrir en navegador.
+Usa el CEF de OBS (módulo `obs-browser`, cabecera `src/third_party/obs-browser/browser-panel.hpp`, GPL-2.0).
+**No añade dependencias de CMake**: se resuelve en tiempo de ejecución; si `obs-browser` no está disponible
+se muestra un aviso con «Abrir en navegador». No se usa Qt WebEngine (no viene en obs-deps).
+TikTok no tiene chat emergente: introduce la URL completa del directo.
+
+### Prueba de verificación
+1. Instala el plugin, abre OBS con una colección de escenas nueva y activa los docks desde *Docks*.
+2. Mueve/ancla algún dock, cierra otro. **Archivo → Salir** (no matar el proceso).
+3. Reabre OBS: cada dock mantiene visibilidad y posición, y el menú *Docks* los muestra marcados.
+4. En el log busca `dock state (finished-loading)`: `visible` y `menu-checked` deben coincidir con lo guardado.

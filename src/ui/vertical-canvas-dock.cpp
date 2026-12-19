@@ -1,5 +1,6 @@
 #include "vertical-canvas-dock.hpp"
 
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMessageBox>
@@ -46,9 +47,23 @@ VerticalCanvasDock::VerticalCanvasDock(QWidget *parent) : QWidget(parent)
 	offLabel_->setObjectName(QStringLiteral("offLabel"));
 	offLabel_->setAlignment(Qt::AlignCenter);
 	offLabel_->setWordWrap(true);
-	preview_ = new VerticalPreview(this);
+	previews_ = new QWidget(this);
+	auto *pl = new QGridLayout(previews_);
+	pl->setContentsMargins(0, 0, 0, 0);
+	pl->setSpacing(6);
+	editLabel_ = new QLabel(tx("Studio.Preview"), previews_);
+	programLabel_ = new QLabel(tx("Studio.Program"), previews_);
+	editLabel_->setObjectName(QStringLiteral("hint"));
+	programLabel_->setObjectName(QStringLiteral("hint"));
+	preview_ = new VerticalPreview(previews_);
+	programPreview_ = new VerticalPreview(previews_);
+	programPreview_->setInteractive(false);
+	pl->addWidget(editLabel_, 0, 0);
+	pl->addWidget(programLabel_, 0, 1);
+	pl->addWidget(preview_, 1, 0);
+	pl->addWidget(programPreview_, 1, 1);
 	stack_->addWidget(offLabel_);
-	stack_->addWidget(preview_);
+	stack_->addWidget(previews_);
 	root->addWidget(stack_, 1);
 
 	// ---- outputs
@@ -77,7 +92,7 @@ VerticalCanvasDock::VerticalCanvasDock(QWidget *parent) : QWidget(parent)
 	connect(saveBtn_, &QPushButton::clicked, this, &VerticalCanvasDock::onSaveReplay);
 
 	listener_ = VerticalEngine::instance().addListener([this](EngineEvent ev) {
-		if (ev == EngineEvent::Running)
+		if (ev == EngineEvent::Running || ev == EngineEvent::Program)
 			refresh();
 	});
 
@@ -115,6 +130,7 @@ void VerticalCanvasDock::refresh()
 	else
 		offLabel_->setText(tx("Canvas.Off"));
 	stack_->setCurrentIndex(running && VerticalPreview::supported() ? 1 : 0);
+	layoutPreviews();
 
 	const bool recOn = st.recording != RecState::Idle;
 	const bool repOn = st.replay != RecState::Idle;
@@ -138,6 +154,17 @@ void VerticalCanvasDock::refresh()
 		text = tx("Canvas.Info").arg(e.width()).arg(e.height()).arg(e.fps(), 0, 'f', 0);
 	}
 	status_->setText(text);
+}
+
+// Studio mode: Edit | Program side by side. Otherwise one interactive preview of what is live.
+void VerticalCanvasDock::layoutPreviews()
+{
+	const bool studio = VerticalEngine::instance().studioMode();
+	preview_->setRenderPreviewScene(studio);
+	programPreview_->setRenderPreviewScene(false);
+	programPreview_->setVisible(studio);
+	editLabel_->setVisible(studio);
+	programLabel_->setVisible(studio);
 }
 
 void VerticalCanvasDock::warn(const QString &text)

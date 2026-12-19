@@ -20,6 +20,9 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <string>
 #include <vector>
 
+#include <QString>
+#include <Qt>
+
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <plugin-support.h>
@@ -28,6 +31,9 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "config/config-manager.hpp"
 #include "multistream/output-manager.hpp"
 #include "ui/multistream-dock.hpp"
+#include "ui/chat-dock.hpp"
+#include "ui/dock-manager.hpp"
+#include "ui/transitions-dock.hpp"
 #include "ui/vertical-canvas-dock.hpp"
 #include "ui/vertical-scenes-dock.hpp"
 #include "ui/vertical-sources-dock.hpp"
@@ -49,14 +55,18 @@ MODULE_EXPORT const char *obs_module_description(void)
 
 namespace {
 
+// Dock ids = QDockWidget objectNames = persistence keys. Never rename them.
 constexpr const char *kDockId = "amadeus-multistream";
 constexpr const char *kCanvasDockId = "amadeus-vertical-canvas";
 constexpr const char *kScenesDockId = "amadeus-vertical-scenes";
 constexpr const char *kSourcesDockId = "amadeus-vertical-sources";
+constexpr const char *kTransitionsDockId = "amadeus-transitions";
+const char *const kChatSlots[4] = {"slot1", "slot2", "slot3", "slot4"};
 
 // Owned by the OBS main window once registered with obs_frontend_add_dock_by_id.
 amadeus::MultistreamDock *g_dock = nullptr;
-bool g_verticalDocks = false;
+amadeus::TransitionsDock *g_transitions = nullptr;
+bool g_docksRegistered = false;
 
 std::string currentObsProfile()
 {
@@ -82,47 +92,61 @@ void syncProfile()
 		syncOutputs();
 }
 
-void addDock()
+std::vector<std::string> allDockIds()
 {
-	if (g_dock)
-		return;
-
-	auto *dock = new amadeus::MultistreamDock();
-	if (!obs_frontend_add_dock_by_id(kDockId, obs_module_text("Dock.Title"), dock)) {
-		obs_log(LOG_WARNING, "could not register the amadeus dock");
-		delete dock;
-		return;
-	}
-	g_dock = dock;
+	std::vector<std::string> ids = {kDockId, kCanvasDockId, kScenesDockId, kSourcesDockId, kTransitionsDockId};
+	for (const char *slot : kChatSlots)
+		ids.push_back(amadeus::ChatDock::dockId(slot));
+	return ids;
 }
 
-void addVerticalDocks()
+// Registers every dock. MUST run from obs_module_load(): OBS restores the saved window layout
+// (restoreState) once, right after all modules are loaded and before FINISHED_LOADING. Docks
+// that do not exist yet at that point are never restored and are saved as hidden at the next
+// File -> Exit (listed in the Docks menu, unchecked). This is the root cause of that bug.
+void registerDocks()
 {
-	if (g_verticalDocks)
+	if (g_docksRegistered)
 		return;
-	// Same dock ids are reused across reloads; OBS owns (and deletes) the widgets.
-	auto *canvas = new amadeus::VerticalCanvasDock();
-	if (!obs_frontend_add_dock_by_id(kCanvasDockId, obs_module_text("Canvas.Title"), canvas)) {
-		delete canvas;
-		return;
+	g_docksRegistered = true;
+	namespace docks = amadeus::docks;
+
+	auto *ms = new amadeus::MultistreamDock();
+	if (docks::add(kDockId, obs_module_text("Dock.Title"), ms))
+		g_dock = ms;
+
+	docks::add(kCanvasDockId, obs_module_text("Canvas.Title"), new amadeus::VerticalCanvasDock());
+	docks::add(kScenesDockId, obs_module_text("Scenes.Title"), new amadeus::VerticalScenesDock());
+	docks::add(kSourcesDockId, obs_module_text("Sources.Title"), new amadeus::VerticalSourcesDock());
+
+	auto *tr = new amadeus::TransitionsDock();
+	if (docks::add(kTransitionsDockId, obs_module_text("Trans.Title"), tr))
+		g_transitions = tr;
+
+	int n = 1;
+	for (const char *slot : kChatSlots) {
+		const QString title = QString::fromUtf8(obs_module_text("Chat.Title")) + QStringLiteral(" ") + QString::number(n++);
+		docks::add(amadeus::ChatDock::dockId(slot), title, new amadeus::ChatDock(slot));
 	}
-	auto *scenes = new amadeus::VerticalScenesDock();
-	if (!obs_frontend_add_dock_by_id(kScenesDockId, obs_module_text("Scenes.Title"), scenes))
-		delete scenes;
-	auto *sources = new amadeus::VerticalSourcesDock();
-	if (!obs_frontend_add_dock_by_id(kSourcesDockId, obs_module_text("Sources.Title"), sources))
-		delete sources;
-	g_verticalDocks = true;
+
+	docks::logState("after-registration", allDockIds());
 }
 
-void removeVerticalDocks()
+// Defaults for a brand-new install only (per dock id, once). Never overrides state OBS restored.
+void seedDocks()
 {
-	if (!g_verticalDocks)
-		return;
-	obs_frontend_remove_dock(kCanvasDockId);
-	obs_frontend_remove_dock(kScenesDockId);
-	obs_frontend_remove_dock(kSourcesDockId);
-	g_verticalDocks = false;
+	namespace docks = amadeus::docks;
+	docks::seedFirstRun({
+		{kDockId, true, 0},
+		{kCanvasDockId, true, 0},
+		{kScenesDockId, true, 0},
+		{kSourcesDockId, true, 0},
+		{kTransitionsDockId, false, 0},
+		{amadeus::ChatDock::dockId("slot1"), false, Qt::LeftDockWidgetArea},  // Twitch
+		{amadeus::ChatDock::dockId("slot2"), false, Qt::RightDockWidgetArea}, // Kick
+		{amadeus::ChatDock::dockId("slot3"), false, 0},                       // YouTube
+		{amadeus::ChatDock::dockId("slot4"), false, 0},                       // TikTok
+	});
 }
 
 void onFrontendEvent(enum obs_frontend_event event, void *)
@@ -130,8 +154,8 @@ void onFrontendEvent(enum obs_frontend_event event, void *)
 	switch (event) {
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
 		syncProfile();
-		addDock();
-		addVerticalDocks();
+		seedDocks();
+		amadeus::docks::logState("finished-loading", allDockIds());
 		if (obs_frontend_streaming_active())
 			amadeus::OutputManager::instance().onMainStreamStarted();
 		break;
@@ -155,18 +179,23 @@ void onFrontendEvent(enum obs_frontend_event event, void *)
 		break;
 
 	case OBS_FRONTEND_EVENT_EXIT:
-		// Stop every secondary output while libobs is still fully alive (multistream targets,
-		// then vertical recording/replay, then the vertical canvas itself). OBS tears the docks
-		// down itself; just forget the pointers and flush the config.
+		// Stop secondary outputs and close the CEF browsers while libobs/CEF are alive.
+		// Docks are NOT hidden, removed or touched here: OBS saves their state (File -> Exit)
+		// right after this event and deletes them itself.
 		amadeus::vertical::shutdown();
+		amadeus::ChatDock::closeAllBrowsers();
+		amadeus::docks::logState("exit", allDockIds());
 		g_dock = nullptr;
-		g_verticalDocks = false;
+		g_transitions = nullptr;
 		amadeus::ConfigManager::instance().save();
 		break;
 
 	default:
 		break;
 	}
+
+	if (g_transitions)
+		g_transitions->onFrontendEvent(event);
 
 	// After the profile switch above so the vertical canvas reads the right profile.
 	amadeus::vertical::onFrontendEvent(event);
@@ -184,8 +213,10 @@ bool obs_module_load(void)
 	}
 
 	amadeus::ConfigManager::instance().load();
+	amadeus::ConfigManager::instance().activateProfileForObs(currentObsProfile());
 	amadeus::OutputManager::instance().init();
 	amadeus::vertical::init();
+	registerDocks(); // here, not at FINISHED_LOADING: see registerDocks()
 	obs_frontend_add_event_callback(onFrontendEvent, nullptr);
 
 	obs_log(LOG_INFO, "plugin loaded successfully (version %s)", PLUGIN_VERSION);
@@ -196,12 +227,9 @@ void obs_module_unload(void)
 {
 	obs_frontend_remove_event_callback(onFrontendEvent, nullptr);
 
-	if (g_dock) {
-		obs_frontend_remove_dock(kDockId);
-		g_dock = nullptr;
-	}
-
-	removeVerticalDocks();
+	// Docks are owned (and deleted) by the OBS main window: never remove or hide them here.
+	g_dock = nullptr;
+	g_transitions = nullptr;
 	amadeus::vertical::shutdown(); // no-op if EXIT already did it
 	amadeus::OutputManager::instance().shutdown();
 	amadeus::ConfigManager::instance().save();
