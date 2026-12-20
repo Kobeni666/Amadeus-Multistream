@@ -15,6 +15,7 @@
 #include <plugin-support.h>
 
 #include "config/config-manager.hpp"
+#include "ui/main-transitions.hpp"
 #include "ui/vertical-ui-common.hpp"
 #include "vertical/vertical-engine.hpp"
 #include "vertical/vertical-integration.hpp"
@@ -26,7 +27,6 @@ using ui::tx;
 namespace {
 
 const char *const kTypes[3] = {"cut", "fade", "fade_black"};
-const char *const kObsIds[3] = {"cut_transition", "fade_transition", "fade_to_color_transition"};
 
 int typeIndex(const std::string &t)
 {
@@ -50,61 +50,6 @@ QSpinBox *makeDuration(QWidget *parent)
 	s->setSingleStep(50);
 	s->setSuffix(QStringLiteral(" ms"));
 	return s;
-}
-
-// Returns the name of the OBS transition whose type id is `obsId` (empty if none). OBS ships
-// cut/fade/fade-to-color by default, but users can delete or rename them.
-std::string findObsTransitionName(const char *obsId)
-{
-	std::string name;
-	obs_frontend_source_list list = {};
-	obs_frontend_get_transitions(&list);
-	for (size_t i = 0; i < list.sources.num && name.empty(); ++i) {
-		obs_source_t *s = list.sources.array[i];
-		const char *id = obs_source_get_id(s);
-		if (id && std::string(id) == obsId)
-			name = obs_source_get_name(s);
-	}
-	obs_frontend_source_list_free(&list);
-	return name;
-}
-
-std::string currentObsTransitionName()
-{
-	obs_source_t *cur = obs_frontend_get_current_transition();
-	std::string n = cur ? obs_source_get_name(cur) : "";
-	obs_source_release(cur);
-	return n;
-}
-
-int currentObsTransitionType()
-{
-	obs_source_t *cur = obs_frontend_get_current_transition();
-	int idx = 1;
-	if (cur) {
-		const char *id = obs_source_get_id(cur);
-		for (int i = 0; id && i < 3; ++i)
-			if (std::string(id) == kObsIds[i])
-				idx = i;
-	}
-	obs_source_release(cur);
-	return idx;
-}
-
-bool setObsTransitionByName(const std::string &name)
-{
-	obs_frontend_source_list list = {};
-	obs_frontend_get_transitions(&list);
-	bool ok = false;
-	for (size_t i = 0; i < list.sources.num && !ok; ++i) {
-		obs_source_t *s = list.sources.array[i];
-		if (name == obs_source_get_name(s)) {
-			obs_frontend_set_current_transition(s);
-			ok = true;
-		}
-	}
-	obs_frontend_source_list_free(&list);
-	return ok;
 }
 
 } // namespace
@@ -215,15 +160,15 @@ void TransitionsDock::refresh()
 	updating_ = true;
 
 	// ---- main canvas (state lives in OBS)
-	const bool mStudio = obs_frontend_preview_program_mode_active();
+	const bool mStudio = maintrans::studioActive();
 	mStudio_->setChecked(mStudio);
-	if (!quickPending_) {
-		mType_->setCurrentIndex(currentObsTransitionType());
-		mDuration_->setValue(obs_frontend_get_transition_duration());
+	if (!maintrans::quickPending()) {
+		mType_->setCurrentIndex(maintrans::currentType());
+		mDuration_->setValue(maintrans::currentDuration());
 	}
 	mGo_->setEnabled(mStudio);
 	for (auto *b : mQuick_)
-		b->setEnabled(mStudio && !quickPending_);
+		b->setEnabled(mStudio && !maintrans::quickPending());
 	mInfo_->setText(mStudio ? tx("Trans.MainInfoStudio") : tx("Trans.MainInfoLive"));
 
 	// ---- vertical canvas (state lives in the engine)
@@ -259,7 +204,7 @@ void TransitionsDock::onMainStudioToggled(bool on)
 {
 	if (updating_)
 		return;
-	obs_frontend_set_preview_program_mode(on);
+	maintrans::setStudio(on);
 	refresh();
 }
 
@@ -268,12 +213,7 @@ void TransitionsDock::onMainSettingsChanged()
 	if (updating_)
 		return;
 	const int idx = mType_->currentIndex();
-	const std::string name = findObsTransitionName(kObsIds[idx]);
-	if (name.empty())
-		obs_log(LOG_WARNING, "main canvas: OBS has no '%s' transition", kObsIds[idx]);
-	else
-		setObsTransitionByName(name);
-	obs_frontend_set_transition_duration(mDuration_->value());
+	maintrans::setTypeAndDuration(idx, mDuration_->value());
 
 	TransitionSettings ts;
 	ts.type = kTypes[idx];
@@ -286,50 +226,22 @@ void TransitionsDock::onMainSettingsChanged()
 
 void TransitionsDock::onMainTransition()
 {
-	if (obs_frontend_preview_program_mode_active())
-		obs_frontend_preview_program_trigger_transition();
+	maintrans::trigger();
 }
 
-// Quick transition: temporarily switch OBS' transition, fire it, and put the user's own
-// transition back when OBS reports TRANSITION_STOPPED (never blocks the UI thread).
 void TransitionsDock::onMainQuick(int kind)
 {
-	if (!obs_frontend_preview_program_mode_active() || quickPending_)
-		return;
-	const std::string wanted = findObsTransitionName(kObsIds[kind]);
-	if (wanted.empty()) {
-		obs_log(LOG_WARNING, "main canvas: OBS has no '%s' transition", kObsIds[kind]);
-		return;
-	}
-	prevTransitionName_ = currentObsTransitionName();
-	prevDuration_ = obs_frontend_get_transition_duration();
-	quickPending_ = true;
-	setObsTransitionByName(wanted);
-	// Cut ignores the duration; fades use the configured one (300 ms if it was set to 0).
-	obs_frontend_set_transition_duration(kind == 0 ? 0 : (mDuration_->value() > 0 ? mDuration_->value() : 300));
-	obs_frontend_preview_program_trigger_transition();
-	// A cut finishes at once; make sure the previous transition comes back even if OBS skips
-	// TRANSITION_STOPPED for zero-length transitions.
-	if (kind == 0)
-		QMetaObject::invokeMethod(this, [this] { restoreMainTransition(); }, Qt::QueuedConnection);
-}
-
-void TransitionsDock::restoreMainTransition()
-{
-	if (!quickPending_)
-		return;
-	quickPending_ = false;
-	if (!prevTransitionName_.empty())
-		setObsTransitionByName(prevTransitionName_);
-	obs_frontend_set_transition_duration(prevDuration_);
-	refresh();
+	if (maintrans::quick(kind, mDuration_->value()) && kind == maintrans::kCut)
+		// A cut may not produce TRANSITION_STOPPED: make sure the user's transition comes back.
+		QMetaObject::invokeMethod(this, [this] { maintrans::onFrontendEvent(OBS_FRONTEND_EVENT_TRANSITION_STOPPED); refresh(); }, Qt::QueuedConnection);
 }
 
 void TransitionsDock::onFrontendEvent(enum obs_frontend_event event)
 {
 	switch (event) {
 	case OBS_FRONTEND_EVENT_TRANSITION_STOPPED:
-		restoreMainTransition();
+		maintrans::onFrontendEvent(event);
+		refresh();
 		break;
 	case OBS_FRONTEND_EVENT_STUDIO_MODE_ENABLED:
 	case OBS_FRONTEND_EVENT_STUDIO_MODE_DISABLED:

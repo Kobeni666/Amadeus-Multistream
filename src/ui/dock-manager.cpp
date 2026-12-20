@@ -4,7 +4,9 @@
 
 #include <QAction>
 #include <QDockWidget>
+#include <QFrame>
 #include <QMainWindow>
+#include <QScrollArea>
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
@@ -54,12 +56,20 @@ QDockWidget *find(const std::string &id)
 	return mw ? mw->findChild<QDockWidget *>(QString::fromStdString(id)) : nullptr;
 }
 
-bool add(const std::string &id, const QString &title, QWidget *widget)
+bool add(const std::string &id, const QString &title, QWidget *widget, bool wrap)
 {
 	if (!isValidId(id)) {
 		obs_log(LOG_ERROR, "dock id '%s' is not valid (lowercase, 'amadeus-' prefix); not registered", id.c_str());
 		delete widget;
 		return false;
+	}
+	if (wrap) {
+		auto *area = new QScrollArea();
+		area->setFrameShape(QFrame::NoFrame);
+		area->setWidgetResizable(true);
+		area->setMinimumSize(140, 90);
+		area->setWidget(widget);
+		widget = area;
 	}
 	if (!obs_frontend_add_dock_by_id(id.c_str(), title.toUtf8().constData(), widget)) {
 		obs_log(LOG_WARNING, "dock '%s': OBS refused the registration (id already used?)", id.c_str());
@@ -67,6 +77,14 @@ bool add(const std::string &id, const QString &title, QWidget *widget)
 		return false;
 	}
 	QDockWidget *dock = find(id);
+	if (dock) {
+		dock->setAllowedAreas(Qt::AllDockWidgetAreas);
+		QMainWindow *mw = mainWindow();
+		const QAction *lock = mw ? mw->findChild<QAction *>(QStringLiteral("lockDocks")) : nullptr;
+		if (!lock || !lock->isChecked())
+			dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetClosable |
+					  QDockWidget::DockWidgetFloatable);
+	}
 	obs_log(LOG_INFO, "dock registered: id='%s' objectName='%s' title='%s' (OBS creates it hidden+floating; "
 			  "the saved layout is applied by OBS after all modules loaded)",
 		id.c_str(), dock ? dock->objectName().toUtf8().constData() : "<not found>",
@@ -113,6 +131,8 @@ void seedFirstRun(const std::vector<Seed> &seeds)
 			mw->addDockWidget(static_cast<Qt::DockWidgetArea>(seed.area), dock);
 			dock->setFloating(false);
 		}
+		if (seed.area == 0 && seed.show)
+			dock->resize(380, 520); // floating default; OBS would otherwise open a tiny window
 		if (seed.show)
 			dock->setVisible(true);
 		newlySeeded.push_back(seed.id);
@@ -135,9 +155,12 @@ void logState(const char *when, const std::vector<std::string> &ids)
 			continue;
 		}
 		QMainWindow *mw = mainWindow();
-		obs_log(LOG_INFO, "dock state (%s): id='%s' objectName='%s' visible=%d floating=%d area=%s menu-checked=%d",
+		obs_log(LOG_INFO, "dock state (%s): id='%s' objectName='%s' visible=%d floating=%d area=%s menu-checked=%d "
+			"features=0x%x allowedAreas=0x%x minSize=%dx%d",
 			when, id.c_str(), dock->objectName().toUtf8().constData(), dock->isVisible(), dock->isFloating(),
-			mw ? areaName(mw->dockWidgetArea(dock)) : "?", dock->toggleViewAction()->isChecked());
+			mw ? areaName(mw->dockWidgetArea(dock)) : "?", dock->toggleViewAction()->isChecked(),
+			static_cast<unsigned>(dock->features()), static_cast<unsigned>(dock->allowedAreas()),
+			dock->minimumSizeHint().width(), dock->minimumSizeHint().height());
 	}
 }
 

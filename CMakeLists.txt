@@ -87,6 +87,12 @@ target_sources(
     src/ui/chat-url.hpp
     src/ui/chat-dock.hpp
     src/ui/chat-dock.cpp
+    src/ui/main-transitions.hpp
+    src/ui/main-transitions.cpp
+    src/ui/main-canvas-dock.hpp
+    src/ui/main-canvas-dock.cpp
+    src/ui/workspace-bar.hpp
+    src/ui/workspace-bar.cpp
     src/third_party/obs-browser/browser-panel.hpp
 )
 

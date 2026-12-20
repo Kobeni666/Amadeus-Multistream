@@ -216,3 +216,35 @@ TikTok no tiene chat emergente: introduce la URL completa del directo.
 2. Mueve/ancla algún dock, cierra otro. **Archivo → Salir** (no matar el proceso).
 3. Reabre OBS: cada dock mantiene visibilidad y posición, y el menú *Docks* los muestra marcados.
 4. En el log busca `dock state (finished-loading)`: `visible` y `menu-checked` deben coincidir con lo guardado.
+
+### Docks que no se pueden mover / barra de espacios de trabajo
+- Si los títulos de los docks no muestran los botones de flotar/cerrar y nada se arrastra, es **Paneles → Bloquear paneles**
+  de OBS (quita Movable/Floatable/Closable a todos los docks). La barra superior de Amadeus tiene un botón espejo «Bloquear paneles».
+- Los docks de Amadeus van dentro de un `QScrollArea` (mínimo pequeño) para poder colocarlos a izquierda, derecha, abajo o en pestañas.
+- Barra de espacios de trabajo: Live, Build, User, Vertical, Main, Overlays, Extensions, «+» (nuevo), clic derecho (guardar/renombrar/eliminar).
+  Cada uno guarda el layout completo de la ventana en `config.json`; al arrancar manda el layout de OBS.
+
+### Main Canvas (dock `amadeus-main-canvas`)
+Vista previa | controles de transición | Programa del lienzo principal, como en el layout objetivo. Usa el Modo Studio de OBS
+(`src/ui/main-transitions.*` es la capa compartida con el dock de Transiciones). Se ve el programa con `obs_render_main_texture()` y
+la escena de edición con `obs_source_video_render()`, ambos en `obs_display` (nada de píxeles en el hilo Qt). Aparece oculto la
+primera vez: actívalo en *Docks → Amadeus Main Canvas* y arrástralo arriba. La barra superior tiene el botón «Modo Studio».
+
+## Descargar e instalar en Windows
+
+Las versiones de [Releases](../../releases) **no están firmadas con un certificado de código**, así que Windows SmartScreen puede
+mostrar «Windows protegió su PC». Es normal en software sin firmar: pulsa **Más información → Ejecutar de todos modos**.
+
+Antes de ejecutarlo comprueba el SHA-256 con el archivo `SHA256SUMS.txt` de la release:
+
+```powershell
+Get-FileHash .\amadeus-0.1.0-windows-x64-setup.exe -Algorithm SHA256
+```
+
+El instalador no registra asociaciones de archivo (solo copia la DLL y los datos en la carpeta de OBS), por lo que no debería
+abrir ningún editor. Si ves un archivo `.exe` vacío o con un tamaño de 0 KB, la descarga se truncó: vuelve a descargar. En
+«Actions» los artefactos se bajan dentro de un `.zip`; descomprímelo antes de ejecutar el `.exe`.
+
+### Icono
+`assets/amadeus.ico` (16, 24, 32, 48, 64, 128 y 256 px, con transparencia) se genera con `python assets/make-icon.py` a partir
+de `assets/amadeus-logo.png` y se incrusta en el instalador con `SetupIconFile` en `installer/setup.iss`.

@@ -105,6 +105,26 @@ void ConfigManager::normalizeLocked()
 		settings_.chats = std::move(slots);
 	}
 
+	// Workspaces: unique non-empty names; defaults if none; active must exist.
+	{
+		std::vector<Workspace> ws;
+		for (auto &w : settings_.workspaces) {
+			if (w.name.empty() || w.name.size() > 40)
+				continue;
+			const bool dup = std::any_of(ws.begin(), ws.end(), [&](const Workspace &o) { return o.name == w.name; });
+			if (!dup)
+				ws.push_back(w);
+		}
+		if (ws.empty())
+			for (const char *n : {"Live", "Build", "User", "Vertical", "Main", "Overlays", "Extensions"})
+				ws.push_back({n, {}});
+		settings_.workspaces = std::move(ws);
+		const auto &list = settings_.workspaces;
+		if (std::none_of(list.begin(), list.end(),
+				 [&](const Workspace &w) { return w.name == settings_.activeWorkspace; }))
+			settings_.activeWorkspace = list.front().name;
+	}
+
 	auto normalizeTransition = [](TransitionSettings &t) {
 		if (t.type != "cut" && t.type != "fade" && t.type != "fade_black")
 			t.type = "fade";

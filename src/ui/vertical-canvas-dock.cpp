@@ -67,7 +67,7 @@ VerticalCanvasDock::VerticalCanvasDock(QWidget *parent) : QWidget(parent)
 	root->addWidget(stack_, 1);
 
 	// ---- outputs
-	auto *row = new QHBoxLayout();
+	auto *row = new QGridLayout(); // 2 columns keep the dock's minimum width small
 	recBtn_ = new QPushButton(this);
 	recBtn_->setCheckable(true);
 	recBtn_->setObjectName(QStringLiteral("primaryButton"));
@@ -75,9 +75,9 @@ VerticalCanvasDock::VerticalCanvasDock(QWidget *parent) : QWidget(parent)
 	replayBtn_->setCheckable(true);
 	replayBtn_->setObjectName(QStringLiteral("primaryButton"));
 	saveBtn_ = new QPushButton(tx("Canvas.SaveReplay"), this);
-	row->addWidget(recBtn_);
-	row->addWidget(replayBtn_);
-	row->addWidget(saveBtn_);
+	row->addWidget(recBtn_, 0, 0);
+	row->addWidget(replayBtn_, 0, 1);
+	row->addWidget(saveBtn_, 1, 0, 1, 2);
 	root->addLayout(row);
 
 	status_ = new QLabel(this);

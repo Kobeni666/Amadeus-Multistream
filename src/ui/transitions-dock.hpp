@@ -45,7 +45,6 @@ private slots:
 private:
 	void buildMain(QWidget *page);
 	void buildVertical(QWidget *page);
-	void restoreMainTransition();
 
 	// main canvas
 	QCheckBox *mStudio_ = nullptr;
@@ -54,10 +53,6 @@ private:
 	QPushButton *mGo_ = nullptr;
 	QPushButton *mQuick_[3] = {nullptr, nullptr, nullptr};
 	QLabel *mInfo_ = nullptr;
-	// previous main transition, restored after a quick trigger finished
-	bool quickPending_ = false;
-	std::string prevTransitionName_;
-	int prevDuration_ = 300;
 
 	// vertical canvas
 	QCheckBox *vStudio_ = nullptr;

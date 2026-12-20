@@ -108,6 +108,12 @@ struct ChatSlot {
 	std::string url;      // full URL; wins over `channel` (always used by tiktok / custom)
 };
 
+// A named window layout (QMainWindow::saveState, base64). Empty state = "not captured yet".
+struct Workspace {
+	std::string name;
+	std::string state;
+};
+
 struct Profile {
 	std::string id;
 	std::string name;
@@ -123,6 +129,9 @@ struct Settings {
 	std::vector<Profile> profiles;
 	std::vector<std::string> seededDocks; // dock ids whose first-run default was already applied
 	std::vector<ChatSlot> chats;    // global (not per OBS profile)
+	std::vector<Workspace> workspaces; // layout presets of the top bar (global)
+	std::string activeWorkspace;
+	bool replaceObsPreview = false; // Main Canvas dock takes the place of OBS' own preview
 
 	Profile *activeProfile()
 	{

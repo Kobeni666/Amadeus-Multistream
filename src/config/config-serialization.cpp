@@ -378,6 +378,22 @@ Profile profileFromData(obs_data_t *d)
 	return p;
 }
 
+DataPtr toData(const Workspace &w)
+{
+	DataPtr d(obs_data_create());
+	obs_data_set_string(d.get(), "name", w.name.c_str());
+	obs_data_set_string(d.get(), "state", w.state.c_str());
+	return d;
+}
+
+Workspace workspaceFromData(obs_data_t *d)
+{
+	Workspace w;
+	w.name = getString(d, "name");
+	w.state = getString(d, "state");
+	return w;
+}
+
 DataPtr toData(const Settings &s)
 {
 	DataPtr d(obs_data_create());
@@ -394,6 +410,10 @@ DataPtr toData(const Settings &s)
 	obs_data_set_array(d.get(), "seeded_docks", seeded.get());
 	ArrayPtr chats = toArray(s.chats, [](const ChatSlot &c) { return toData(c); });
 	obs_data_set_array(d.get(), "chats", chats.get());
+	ArrayPtr ws = toArray(s.workspaces, [](const Workspace &w) { return toData(w); });
+	obs_data_set_array(d.get(), "workspaces", ws.get());
+	obs_data_set_string(d.get(), "active_workspace", s.activeWorkspace.c_str());
+	obs_data_set_bool(d.get(), "replace_obs_preview", s.replaceObsPreview);
 	return d;
 }
 
@@ -415,6 +435,9 @@ LoadStatus loadSettings(const std::string &path, Settings &out)
 		if (!id.empty())
 			s.seededDocks.push_back(std::move(id));
 	s.chats = fromArray<ChatSlot>(root.get(), "chats", chatFromData);
+	s.workspaces = fromArray<Workspace>(root.get(), "workspaces", workspaceFromData);
+	s.activeWorkspace = getString(root.get(), "active_workspace");
+	s.replaceObsPreview = obs_data_get_bool(root.get(), "replace_obs_preview");
 
 	out = std::move(s);
 	return LoadStatus::Loaded;

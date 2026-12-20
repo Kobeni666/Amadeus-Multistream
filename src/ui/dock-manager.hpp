@@ -24,7 +24,15 @@ bool isValidId(const std::string &id);
 
 // Registers `widget` as a dock (ownership passes to OBS on success). On failure the widget is
 // deleted and false is returned. Logs id, objectName and the result.
-bool add(const std::string &id, const QString &title, QWidget *widget);
+//
+// wrap=true puts the widget inside a QScrollArea, so the dock's minimum size collapses to a few
+// dozen pixels. Without that, a dock whose contents need 400+ px (rows of buttons, previews)
+// cannot be placed in a side/bottom area next to the central preview: Qt keeps it where it fits,
+// which in practice is floating or in the right area. Browser docks (wrap=false) must keep their
+// compact layouts instead.
+// After registration the dock gets Movable|Closable|Floatable and every dock area allowed, unless
+// the user has "Lock UI" on (then OBS owns the features and we leave them alone).
+bool add(const std::string &id, const QString &title, QWidget *widget, bool wrap = true);
 
 QDockWidget *find(const std::string &id);
 

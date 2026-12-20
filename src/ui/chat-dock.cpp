@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <vector>
 
+#include <QAction>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDockWidget>
@@ -10,8 +11,10 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
+#include <QMenu>
 #include <QPushButton>
 #include <QTimer>
+#include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -74,20 +77,28 @@ ChatDock::ChatDock(const std::string &slotId, QWidget *parent) : QWidget(parent)
 	channel_->setPlaceholderText(tx("Chat.ChannelHint"));
 	channel_->setText(QString::fromStdString(!cfg.url.empty() ? cfg.url : cfg.channel));
 	auto *apply = new QPushButton(tx("Chat.Apply"), this);
+	// Compact header: the dock's minimum width must stay small so it can sit in any dock area.
+	platform_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+	platform_->setMinimumContentsLength(6);
+	channel_->setMinimumWidth(40);
+	auto *more = new QToolButton(this);
+	more->setText(QStringLiteral("\u22EE"));
+	more->setPopupMode(QToolButton::InstantPopup);
+	auto *menu = new QMenu(more);
+	QAction *left = menu->addAction(tx("Chat.DockLeft"));
+	QAction *right = menu->addAction(tx("Chat.DockRight"));
+	QAction *floating = menu->addAction(tx("Chat.Float"));
+	menu->addSeparator();
+	QAction *reload = menu->addAction(tx("Chat.Reload"));
+	QAction *external = menu->addAction(tx("Chat.External"));
+	more->setMenu(menu);
 	row->addWidget(platform_);
 	row->addWidget(channel_, 1);
 	row->addWidget(apply);
+	row->addWidget(more);
 	root->addLayout(row);
 
-	auto *tools = new QHBoxLayout();
-	auto *left = new QPushButton(tx("Chat.DockLeft"), this);
-	auto *right = new QPushButton(tx("Chat.DockRight"), this);
-	auto *floating = new QPushButton(tx("Chat.Float"), this);
-	auto *reload = new QPushButton(tx("Chat.Reload"), this);
-	auto *external = new QPushButton(tx("Chat.External"), this);
-	for (auto *b : {left, right, floating, reload, external})
-		tools->addWidget(b);
-	root->addLayout(tools);
+
 
 	host_ = new QWidget(this);
 	body_ = new QVBoxLayout(host_);
@@ -105,11 +116,11 @@ ChatDock::ChatDock(const std::string &slotId, QWidget *parent) : QWidget(parent)
 
 	connect(apply, &QPushButton::clicked, this, &ChatDock::onApply);
 	connect(channel_, &QLineEdit::returnPressed, this, &ChatDock::onApply);
-	connect(reload, &QPushButton::clicked, this, &ChatDock::onReload);
-	connect(external, &QPushButton::clicked, this, &ChatDock::onExternal);
-	connect(left, &QPushButton::clicked, this, [this] { onDock(Qt::LeftDockWidgetArea); });
-	connect(right, &QPushButton::clicked, this, [this] { onDock(Qt::RightDockWidgetArea); });
-	connect(floating, &QPushButton::clicked, this, [this] { onDock(0); });
+	connect(reload, &QAction::triggered, this, &ChatDock::onReload);
+	connect(external, &QAction::triggered, this, &ChatDock::onExternal);
+	connect(left, &QAction::triggered, this, [this] { onDock(Qt::LeftDockWidgetArea); });
+	connect(right, &QAction::triggered, this, [this] { onDock(Qt::RightDockWidgetArea); });
+	connect(floating, &QAction::triggered, this, [this] { onDock(0); });
 
 	showMessage(tx("Chat.Empty"));
 }

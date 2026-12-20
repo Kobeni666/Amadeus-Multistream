@@ -20,6 +20,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <string>
 #include <vector>
 
+#include <QMainWindow>
 #include <QString>
 #include <Qt>
 
@@ -33,7 +34,10 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "ui/multistream-dock.hpp"
 #include "ui/chat-dock.hpp"
 #include "ui/dock-manager.hpp"
+#include "ui/main-canvas-dock.hpp"
+#include "ui/main-transitions.hpp"
 #include "ui/transitions-dock.hpp"
+#include "ui/workspace-bar.hpp"
 #include "ui/vertical-canvas-dock.hpp"
 #include "ui/vertical-scenes-dock.hpp"
 #include "ui/vertical-sources-dock.hpp"
@@ -61,11 +65,14 @@ constexpr const char *kCanvasDockId = "amadeus-vertical-canvas";
 constexpr const char *kScenesDockId = "amadeus-vertical-scenes";
 constexpr const char *kSourcesDockId = "amadeus-vertical-sources";
 constexpr const char *kTransitionsDockId = "amadeus-transitions";
+constexpr const char *kMainCanvasDockId = "amadeus-main-canvas";
 const char *const kChatSlots[4] = {"slot1", "slot2", "slot3", "slot4"};
 
 // Owned by the OBS main window once registered with obs_frontend_add_dock_by_id.
 amadeus::MultistreamDock *g_dock = nullptr;
 amadeus::TransitionsDock *g_transitions = nullptr;
+amadeus::WorkspaceBar *g_workspaces = nullptr;
+amadeus::MainCanvasDock *g_mainCanvas = nullptr;
 bool g_docksRegistered = false;
 
 std::string currentObsProfile()
@@ -94,7 +101,7 @@ void syncProfile()
 
 std::vector<std::string> allDockIds()
 {
-	std::vector<std::string> ids = {kDockId, kCanvasDockId, kScenesDockId, kSourcesDockId, kTransitionsDockId};
+	std::vector<std::string> ids = {kDockId, kCanvasDockId, kScenesDockId, kSourcesDockId, kTransitionsDockId, kMainCanvasDockId};
 	for (const char *slot : kChatSlots)
 		ids.push_back(amadeus::ChatDock::dockId(slot));
 	return ids;
@@ -115,7 +122,8 @@ void registerDocks()
 	if (docks::add(kDockId, obs_module_text("Dock.Title"), ms))
 		g_dock = ms;
 
-	docks::add(kCanvasDockId, obs_module_text("Canvas.Title"), new amadeus::VerticalCanvasDock());
+	// Not wrapped in a scroll area: it hosts a native obs_display child window.
+	docks::add(kCanvasDockId, obs_module_text("Canvas.Title"), new amadeus::VerticalCanvasDock(), false);
 	docks::add(kScenesDockId, obs_module_text("Scenes.Title"), new amadeus::VerticalScenesDock());
 	docks::add(kSourcesDockId, obs_module_text("Sources.Title"), new amadeus::VerticalSourcesDock());
 
@@ -123,10 +131,21 @@ void registerDocks()
 	if (docks::add(kTransitionsDockId, obs_module_text("Trans.Title"), tr))
 		g_transitions = tr;
 
+	auto *mc = new amadeus::MainCanvasDock();
+	if (docks::add(kMainCanvasDockId, obs_module_text("MainCanvas.Title"), mc, false)) // native displays inside
+		g_mainCanvas = mc;
+
 	int n = 1;
 	for (const char *slot : kChatSlots) {
 		const QString title = QString::fromUtf8(obs_module_text("Chat.Title")) + QStringLiteral(" ") + QString::number(n++);
-		docks::add(amadeus::ChatDock::dockId(slot), title, new amadeus::ChatDock(slot));
+		docks::add(amadeus::ChatDock::dockId(slot), title, new amadeus::ChatDock(slot), false); // CEF fills the dock
+	}
+
+	// Workspace bar: a toolbar owned by the main window (restored by OBS' restoreState by objectName).
+	if (auto *mw = static_cast<QMainWindow *>(obs_frontend_get_main_window())) {
+		auto *bar = new amadeus::WorkspaceBar(mw);
+		mw->addToolBar(Qt::TopToolBarArea, bar);
+		g_workspaces = bar;
 	}
 
 	docks::logState("after-registration", allDockIds());
@@ -137,11 +156,12 @@ void seedDocks()
 {
 	namespace docks = amadeus::docks;
 	docks::seedFirstRun({
-		{kDockId, true, 0},
-		{kCanvasDockId, true, 0},
-		{kScenesDockId, true, 0},
-		{kSourcesDockId, true, 0},
+		{kDockId, true, Qt::BottomDockWidgetArea},
+		{kCanvasDockId, true, Qt::RightDockWidgetArea},
+		{kScenesDockId, true, Qt::BottomDockWidgetArea},
+		{kSourcesDockId, true, Qt::BottomDockWidgetArea},
 		{kTransitionsDockId, false, 0},
+		{kMainCanvasDockId, false, Qt::TopDockWidgetArea},
 		{amadeus::ChatDock::dockId("slot1"), false, Qt::LeftDockWidgetArea},  // Twitch
 		{amadeus::ChatDock::dockId("slot2"), false, Qt::RightDockWidgetArea}, // Kick
 		{amadeus::ChatDock::dockId("slot3"), false, 0},                       // YouTube
@@ -155,6 +175,8 @@ void onFrontendEvent(enum obs_frontend_event event, void *)
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
 		syncProfile();
 		seedDocks();
+		if (g_workspaces)
+			g_workspaces->adoptCurrentIfEmpty();
 		amadeus::docks::logState("finished-loading", allDockIds());
 		if (obs_frontend_streaming_active())
 			amadeus::OutputManager::instance().onMainStreamStarted();
@@ -184,9 +206,13 @@ void onFrontendEvent(enum obs_frontend_event event, void *)
 		// right after this event and deletes them itself.
 		amadeus::vertical::shutdown();
 		amadeus::ChatDock::closeAllBrowsers();
+		if (g_workspaces)
+			g_workspaces->saveCurrent();
 		amadeus::docks::logState("exit", allDockIds());
 		g_dock = nullptr;
 		g_transitions = nullptr;
+		g_workspaces = nullptr;
+		g_mainCanvas = nullptr;
 		amadeus::ConfigManager::instance().save();
 		break;
 
@@ -196,6 +222,10 @@ void onFrontendEvent(enum obs_frontend_event event, void *)
 
 	if (g_transitions)
 		g_transitions->onFrontendEvent(event);
+	if (g_mainCanvas)
+		g_mainCanvas->onFrontendEvent(event);
+	if (g_workspaces)
+		g_workspaces->onFrontendEvent(event);
 
 	// After the profile switch above so the vertical canvas reads the right profile.
 	amadeus::vertical::onFrontendEvent(event);
@@ -230,6 +260,8 @@ void obs_module_unload(void)
 	// Docks are owned (and deleted) by the OBS main window: never remove or hide them here.
 	g_dock = nullptr;
 	g_transitions = nullptr;
+	g_workspaces = nullptr;
+	g_mainCanvas = nullptr;
 	amadeus::vertical::shutdown(); // no-op if EXIT already did it
 	amadeus::OutputManager::instance().shutdown();
 	amadeus::ConfigManager::instance().save();

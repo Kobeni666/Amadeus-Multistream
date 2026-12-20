@@ -24,6 +24,8 @@ AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher=Amadeus Contributors
 VersionInfoVersion={#AppVersion}
+VersionInfoDescription={#AppName} Setup
+VersionInfoProductName={#AppName}
 ; The plugin goes into the OBS folder; {app} only keeps the uninstaller.
 DefaultDirName={autopf}\{#AppName}
 DisableDirPage=yes
@@ -39,6 +41,9 @@ OutputBaseFilename={#PluginName}-{#AppVersion}-windows-x64-setup
 Compression=lzma2/ultra
 SolidCompression=yes
 WizardStyle=modern
+; Icon of setup.exe (Explorer), of the wizard window and of the uninstaller. Path is relative to this file.
+SetupIconFile=..\assets\amadeus.ico
+UninstallDisplayIcon={uninstallexe}
 LicenseFile=..\LICENSE
 SetupLogging=yes
 ; OBS is checked explicitly (see [Code]); do not let Setup kill it behind the user's back.
