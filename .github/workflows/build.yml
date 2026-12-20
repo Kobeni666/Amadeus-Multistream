@@ -51,14 +51,47 @@ jobs:
             throw "Staging folder not found: $stage"
           }
           Write-Host "Staging: $stage"
+          # The setup icon must exist and be a real multi-size .ico (not a renamed PNG).
+          $ico = Join-Path $PWD "assets/amadeus.ico"
+          if (-not (Test-Path $ico)) { throw "Missing $ico (is assets/ ignored by .gitignore?)" }
+          $b = [System.IO.File]::ReadAllBytes($ico)
+          $type = [BitConverter]::ToUInt16($b, 2); $count = [BitConverter]::ToUInt16($b, 4)
+          if ($b[0] -ne 0 -or $b[1] -ne 0 -or $type -ne 1 -or $count -lt 4) { throw "assets/amadeus.ico is not a valid multi-size icon" }
+          Write-Host "Icon OK: $count images, $($b.Length) bytes"
           & $iscc "/DAppVersion=${{ steps.spec.outputs.version }}" "/DStageDir=$stage" installer/setup.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+
+      # Refuses empty / truncated installers before anything is uploaded or released.
+      - name: Verify installer
+        run: |
+          $exe = "release/${{ steps.spec.outputs.name }}-${{ steps.spec.outputs.version }}-windows-x64-setup.exe"
+          $dll = "release/${{ steps.spec.outputs.config }}/${{ steps.spec.outputs.name }}/bin/64bit/${{ steps.spec.outputs.name }}.dll"
+          if (-not (Test-Path $exe)) { throw "Installer not found: $exe" }
+          $size = (Get-Item $exe).Length
+          $dllSize = (Get-Item $dll).Length
+          Write-Host "Installer: $size bytes (plugin DLL: $dllSize bytes)"
+          # Compressed setup stub (~0.7 MB) + payload: must be at least 1 MB and not smaller than 25 % of the DLL.
+          if ($size -lt 1MB) { throw "Installer is suspiciously small ($size bytes)" }
+          if ($size -lt ($dllSize * 0.25)) { throw "Installer smaller than expected for a $dllSize-byte DLL" }
+          # Must be a PE executable ("MZ").
+          $head = [System.IO.File]::ReadAllBytes($exe)[0..1]
+          if ($head[0] -ne 0x4D -or $head[1] -ne 0x5A) { throw "Installer is not a Windows executable (missing MZ header)" }
+          # Sanity check that an icon can be extracted (Windows falls back to a generic one, so this is not proof of the Amadeus icon).
+          Add-Type -AssemblyName System.Drawing
+          $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path $exe).Path)
+          if (-not $icon -or $icon.Width -lt 16) { throw "No icon embedded in the installer" }
+          Write-Host "Embedded icon: $($icon.Width)x$($icon.Height)"
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  $(Split-Path $exe -Leaf)" | Out-File -Encoding ascii "$exe.sha256"
+          Write-Host "SHA-256: $hash"
 
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.spec.outputs.name }}-${{ steps.spec.outputs.version }}-windows-x64-installer
-          path: release/${{ steps.spec.outputs.name }}-${{ steps.spec.outputs.version }}-windows-x64-setup.exe
+          path: |
+            release/${{ steps.spec.outputs.name }}-${{ steps.spec.outputs.version }}-windows-x64-setup.exe
+            release/${{ steps.spec.outputs.name }}-${{ steps.spec.outputs.version }}-windows-x64-setup.exe.sha256
           if-no-files-found: error
 
       - name: Upload zip (drop-in for ProgramData/obs-studio/plugins)
@@ -89,9 +122,21 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # One checksum file for every asset (the per-file .sha256 of the installer is kept too).
+      - name: Checksums and sanity check
+        working-directory: dist
+        run: |
+          ls -la
+          test -s *-setup.exe || { echo "installer missing or empty"; exit 1; }
+          test -s *.zip || { echo "zip missing or empty"; exit 1; }
+          sha256sum *.zip *.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/*.zip
             dist/*.exe
+            dist/*.sha256
+            dist/SHA256SUMS.txt
           generate_release_notes: true
