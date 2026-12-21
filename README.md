@@ -1,4 +1,4 @@
-# amadeus
+# Amadeus MultiStream
 
 <p align="center"><img src="assets/amadeus-logo.png" width="140" alt="Amadeus"></p>
 
