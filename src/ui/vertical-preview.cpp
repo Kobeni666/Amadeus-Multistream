@@ -104,7 +104,7 @@ VerticalPreview::VerticalPreview(QWidget *parent) : QWidget(parent)
 	setAttribute(Qt::WA_NativeWindow);
 	setFocusPolicy(Qt::ClickFocus);
 	setMouseTracking(true);
-	setMinimumSize(90, 160);
+	setMinimumSize(45, 80); // small on purpose: the dock row must stay resizable
 
 	listener_ = VerticalEngine::instance().addListener([this](EngineEvent ev) {
 		if (ev == EngineEvent::Items || ev == EngineEvent::Selection || ev == EngineEvent::ActiveScene ||

@@ -11,7 +11,11 @@
 #include <QDesktopServices>
 #include <QDockWidget>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QLabel>
+#include <QPainter>
+#include <QPixmap>
+#include <QPolygonF>
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QMenu>
@@ -58,6 +62,71 @@ const char *const kPlatforms[5] = {"twitch", "kick", "youtube", "tiktok", "custo
 
 } // namespace
 
+
+namespace {
+// Vector icons drawn with QPainter: no dependency on the font having the glyphs.
+QIcon makeIcon(int kind)
+{
+	const int N = 32;
+	QPixmap pm(N, N);
+	pm.fill(Qt::transparent);
+	QPainter p(&pm);
+	p.setRenderHint(QPainter::Antialiasing, true);
+	const QColor fg(0xe6, 0xe6, 0xea);
+	QPen pen(fg, 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+	p.setPen(pen);
+	p.setBrush(Qt::NoBrush);
+	switch (kind) {
+	case 0: { // gear
+		p.drawEllipse(QPointF(16, 16), 5, 5);
+		for (int i = 0; i < 8; ++i) {
+			p.save();
+			p.translate(16, 16);
+			p.rotate(i * 45.0);
+			p.drawLine(QPointF(0, -9), QPointF(0, -13));
+			p.restore();
+		}
+		p.drawEllipse(QPointF(16, 16), 9, 9);
+		break;
+	}
+	case 1: { // dock left: panel with filled left strip
+		p.drawRoundedRect(QRectF(4, 6, 24, 20), 3, 3);
+		p.setBrush(fg);
+		p.drawRect(QRectF(4, 6, 8, 20));
+		break;
+	}
+	case 2: { // dock right
+		p.drawRoundedRect(QRectF(4, 6, 24, 20), 3, 3);
+		p.setBrush(fg);
+		p.drawRect(QRectF(20, 6, 8, 20));
+		break;
+	}
+	case 3: { // float: two overlapping windows
+		p.drawRoundedRect(QRectF(4, 11, 17, 15), 2, 2);
+		p.drawRoundedRect(QRectF(11, 5, 17, 15), 2, 2);
+		break;
+	}
+	case 4: { // reload: circular arrow
+		p.drawArc(QRectF(6, 6, 20, 20), 40 * 16, 280 * 16);
+		p.setBrush(fg);
+		QPolygonF head;
+		head << QPointF(22, 3) << QPointF(27, 11) << QPointF(18, 11);
+		p.drawPolygon(head);
+		break;
+	}
+	default: { // open externally: arrow out of a box
+		p.drawLine(QPointF(14, 18), QPointF(26, 6));
+		p.drawLine(QPointF(17, 6), QPointF(26, 6));
+		p.drawLine(QPointF(26, 6), QPointF(26, 15));
+		p.drawPolyline(QPolygonF({QPointF(22, 20), QPointF(22, 26), QPointF(6, 26), QPointF(6, 10), QPointF(12, 10)}));
+		break;
+	}
+	}
+	p.end();
+	return QIcon(pm);
+}
+} // namespace
+
 ChatDock::ChatDock(const std::string &slotId, QWidget *parent) : QWidget(parent), slot_(slotId)
 {
 	setObjectName(QStringLiteral("amadeusDock"));
@@ -73,22 +142,23 @@ ChatDock::ChatDock(const std::string &slotId, QWidget *parent) : QWidget(parent)
 
 	auto *strip = new QVBoxLayout();
 	strip->setSpacing(2);
-	auto makeBtn = [this, strip](const QString &glyph, const QString &tip) {
+	auto makeBtn = [this, strip](int kind, const QString &tip) {
 		auto *b = new QToolButton(this);
-		b->setText(glyph);
+		b->setIcon(makeIcon(kind));
+		b->setIconSize(QSize(16, 16));
 		b->setToolTip(tip);
 		b->setAutoRaise(true);
-		b->setFixedSize(22, 22);
+		b->setFixedSize(24, 24);
 		b->setCursor(Qt::PointingHandCursor);
 		strip->addWidget(b);
 		return b;
 	};
-	QToolButton *cfgBtn = makeBtn(QStringLiteral("\u2699"), tx("Chat.Configure"));
-	QToolButton *left = makeBtn(QStringLiteral("\u25C0"), tx("Chat.DockLeft"));
-	QToolButton *right = makeBtn(QStringLiteral("\u25B6"), tx("Chat.DockRight"));
-	QToolButton *floating = makeBtn(QStringLiteral("\u29C9"), tx("Chat.Float"));
-	QToolButton *reload = makeBtn(QStringLiteral("\u27F3"), tx("Chat.Reload"));
-	QToolButton *external = makeBtn(QStringLiteral("\u2197"), tx("Chat.External"));
+	QToolButton *cfgBtn = makeBtn(0, tx("Chat.Configure"));
+	QToolButton *left = makeBtn(1, tx("Chat.DockLeft"));
+	QToolButton *right = makeBtn(2, tx("Chat.DockRight"));
+	QToolButton *floating = makeBtn(3, tx("Chat.Float"));
+	QToolButton *reload = makeBtn(4, tx("Chat.Reload"));
+	QToolButton *external = makeBtn(5, tx("Chat.External"));
 	strip->addStretch(1);
 	root->addLayout(strip);
 
@@ -161,7 +231,7 @@ void ChatDock::updateTitle()
 {
 	const ChatSlot c = slotConfig(slot_);
 	QString title = tx(chat::platformTitleKey(c.platform));
-	if (!c.channel.empty() && c.platform != "tiktok")
+	if (chat::safeToken(c.channel) && c.platform != "tiktok")
 		title += QStringLiteral(" - ") + QString::fromStdString(c.channel);
 	if (QDockWidget *d = docks::find(dockId(slot_))) {
 		d->setWindowTitle(title); // objectName (the persistence key) is untouched
@@ -249,10 +319,9 @@ void ChatDock::applyConfig(const std::string &platform, const std::string &text)
 	ChatSlot next;
 	next.id = slot_;
 	next.platform = platform;
-	if (chat::isHttpUrl(text))
-		next.url = text;
-	else
-		next.channel = text;
+	const chat::Input in = chat::normalizeInput(platform, text);
+	next.url = in.url;
+	next.channel = in.channel;
 
 	ConfigManager::instance().update([&](Settings &s) {
 		for (auto &c : s.chats)

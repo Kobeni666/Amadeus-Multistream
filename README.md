@@ -147,7 +147,7 @@ Cambiar de colección carga/descarga sus escenas verticales.
 workflow de CI lo compila y lo sube junto al zip.
 
 ```
-iscc installer\setup.iss /DAppVersion=0.1.0 /DStageDir=<release\RelWithDebInfo\amadeus>
+iscc installer\setup.iss /DAppVersion=0.1.4 /DStageDir=<release\RelWithDebInfo\amadeus>
 ```
 
 - **Detección de OBS** (en el propio instalador, sin binarios auxiliares): 1) `HKLM\SOFTWARE\OBS Studio`;
@@ -174,10 +174,10 @@ CI: cada push/PR ejecuta `.github/workflows/build.yml` en `windows-2022`. Descar
 fuentes oficiales de OBS (versión fijada en `buildspec.json`), compila `libobs` y
 `obs-frontend-api`, baja obs-deps y Qt6 precompilados y genera:
 
-- `amadeus-0.1.0-windows-x64.zip` (copiar su contenido a `C:\ProgramData\obs-studio\plugins\`)
+- `amadeus-0.1.4-windows-x64.zip` (copiar su contenido a `C:\ProgramData\obs-studio\plugins\`)
 - `amadeus.dll` suelto
 
-Un tag (`0.1.0`, `0.2.0-beta1`...) publica además un GitHub Release.
+Un tag (`0.1.4`, `0.2.0-beta1`...) publica además un GitHub Release.
 
 Local en Windows (Visual Studio 2022 + CMake 3.28+):
 
@@ -250,7 +250,7 @@ mostrar «Windows protegió su PC». Es normal en software sin firmar: pulsa **M
 Antes de ejecutarlo comprueba el SHA-256 con el archivo `SHA256SUMS.txt` de la release:
 
 ```powershell
-Get-FileHash .\amadeus-0.1.0-r6-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\amadeus-0.1.4-r8-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 El instalador no registra asociaciones de archivo (solo copia la DLL y los datos en la carpeta de OBS), por lo que no debería

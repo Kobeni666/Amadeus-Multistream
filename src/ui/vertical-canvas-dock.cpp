@@ -28,8 +28,8 @@ VerticalCanvasDock::VerticalCanvasDock(QWidget *parent) : QWidget(parent)
 	setStyleSheet(QString::fromUtf8(ui::kVerticalStyle));
 
 	auto *root = new QVBoxLayout(this);
-	root->setContentsMargins(8, 8, 8, 8);
-	root->setSpacing(8);
+	root->setContentsMargins(6, 6, 6, 6);
+	root->setSpacing(4);
 
 	// ---- header
 	auto *head = new QHBoxLayout();
@@ -154,6 +154,7 @@ void VerticalCanvasDock::refresh()
 		text = tx("Canvas.Info").arg(e.width()).arg(e.height()).arg(e.fps(), 0, 'f', 0);
 	}
 	status_->setText(text);
+	status_->setVisible(!text.isEmpty()); // an empty label would still reserve height
 }
 
 // Studio mode: Edit | Program side by side. Otherwise one interactive preview of what is live.

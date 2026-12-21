@@ -1,7 +1,7 @@
 ; Inno Setup 6.3+ installer for the amadeus OBS Studio plugin.
 ;
 ; Build (from the repo root, after Package-Windows.ps1):
-;   iscc installer\setup.iss /DAppVersion=0.1.0 /DStageDir=C:\path\to\release\RelWithDebInfo\amadeus
+;   iscc installer\setup.iss /DAppVersion=0.1.4 /DStageDir=C:\path\to\release\RelWithDebInfo\amadeus
 ;
 ; StageDir is the folder produced by `cmake --install`: it holds bin\64bit\amadeus.dll and data\ .
 ; Silent install:  setup.exe /VERYSILENT /OBSDIR="D:\OBS Portable"   (without /OBSDIR the first
@@ -10,7 +10,7 @@
 #define AppName "Amadeus StreamSuite"
 #define PluginName "amadeus"
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.1.4"
 #endif
 #ifndef BuildTag
   #define BuildTag "dev"

@@ -7,7 +7,9 @@
 #include <QDockWidget>
 #include <QMainWindow>
 #include <QComboBox>
+#include <QFrame>
 #include <QGridLayout>
+#include <QScrollArea>
 #include <QLabel>
 #include <QPushButton>
 #include <QHideEvent>
@@ -238,7 +240,17 @@ MainCanvasDock::MainCanvasDock(QWidget *parent) : QWidget(parent)
 	grid->addWidget(previewLabel_, 0, 0);
 	grid->addWidget(programLabel_, 0, 2);
 	grid->addWidget(preview_, 1, 0);
-	grid->addWidget(mid, 1, 1);
+	// The center column holds ~9 controls: inside a scroll area its height no longer forces the
+	// whole dock (and therefore its dock row) to stay tall, so the row can be resized vertically.
+	auto *midScroll = new QScrollArea(this);
+	midScroll->setWidgetResizable(true);
+	midScroll->setFrameShape(QFrame::NoFrame);
+	midScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	midScroll->setMinimumSize(110, 40);
+	midScroll->setStyleSheet(QStringLiteral("QScrollArea{background:transparent;border:none;}"
+						"QScrollArea>QWidget>QWidget{background:transparent;}"));
+	midScroll->setWidget(mid);
+	grid->addWidget(midScroll, 1, 1);
 	grid->addWidget(program_, 1, 2);
 	grid->setColumnStretch(0, 1);
 	grid->setColumnStretch(2, 1);
