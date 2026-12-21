@@ -15,6 +15,7 @@
 #include <plugin-support.h>
 
 #include "config/config-manager.hpp"
+#include "ui/vertical-ui-common.hpp"
 
 namespace amadeus::docks {
 
