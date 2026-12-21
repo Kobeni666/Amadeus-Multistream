@@ -81,6 +81,16 @@ jobs:
           $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path $exe).Path)
           if (-not $icon -or $icon.Width -lt 16) { throw "No icon embedded in the installer" }
           Write-Host "Embedded icon: $($icon.Width)x$($icon.Height)"
+          # Inno Setup's default icon is white with a blue arrow; the Amadeus icon is black/white only.
+          $bmp = $icon.ToBitmap(); $tot = 0; $blue = 0; $dark = 0
+          for ($x = 0; $x -lt $bmp.Width; $x++) { for ($y = 0; $y -lt $bmp.Height; $y++) {
+            $c = $bmp.GetPixel($x, $y)
+            if ($c.A -gt 128) { $tot++; if ($c.B -gt ($c.R + 60)) { $blue++ }; if (($c.R + $c.G + $c.B) -lt 150) { $dark++ } }
+          } }
+          Write-Host "Icon pixels: $tot opaque, $blue blue, $dark dark"
+          if ($tot -eq 0 -or ($blue / $tot) -gt 0.02 -or ($dark / $tot) -lt 0.3) {
+            throw "The installer still has Inno Setup's DEFAULT icon (SetupIconFile not applied). Check installer/setup.iss and assets/amadeus.ico in the repo."
+          }
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
           "$hash  $(Split-Path $exe -Leaf)" | Out-File -Encoding ascii "$exe.sha256"
           Write-Host "SHA-256: $hash"
